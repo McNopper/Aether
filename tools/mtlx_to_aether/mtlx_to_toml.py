@@ -9,7 +9,7 @@ Output matches the Aether material-library contract (see
 src/aether/format/MaterialLibrary.cpp and src/aether/types/MaterialDesc.hpp):
   * top-level `model = "openpbr"` and `colorspace = "lin_rec709_scene" | ...`
   * one TOML table per material, keyed by name
-  * scalar/colour parameters use exact OpenPBR Surface 1.1.1 input names
+  * scalar/colour parameters use exact OpenPBR Surface 1.1.2 input names
   * texture bindings use Aether `map_*` keys (+ `map_*_colorspace`)
 
 Two modes:
@@ -30,10 +30,19 @@ import argparse
 import json
 import os
 import re
+import sys
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+try:
+    from scene_to_aether.defaults import DEFAULT_VALUES
+    from scene_to_aether.format import format_value as _format_value, quote as _quote
+except ModuleNotFoundError:
+    # Direct script execution puts only this converter's directory on sys.path.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scene_to_aether.defaults import DEFAULT_VALUES
+    from scene_to_aether.format import format_value as _format_value, quote as _quote
 
 try:  # imported as the `mtlx_to_aether` package ...
     from . import mtlx_graph
@@ -268,27 +277,15 @@ class MaterialLibrary:
     report: ConversionReport | None = None
 
 
+def default_openpbr_library() -> MaterialLibrary:
+    """The explicit OpenPBR 1.1.2 default, including Aether's unit conversions."""
+    material = OpenPBRMaterial(
+        name="openpbr_default", source_name="openpbr_default", **DEFAULT_VALUES
+    )
+    return MaterialLibrary(materials=[material])
+
+
 # ── TOML emission ───────────────────────────────────────────────────────────
-
-
-def _quote(value: str) -> str:
-    return json.dumps(value)
-
-
-def _format_value(value) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
-        return repr(float(value))
-    if isinstance(value, str):
-        return _quote(value)
-    if isinstance(value, Path):
-        return _quote(str(value))
-    if isinstance(value, Iterable):
-        return "[" + ", ".join(_format_value(item) for item in value) + "]"
-    raise TypeError(f"Unsupported TOML value: {type(value)!r}")
 
 
 def _relativize_texture_path(
@@ -830,6 +827,7 @@ def convert_document(
     allow_unsupported: bool = False,
     duplicate_inputs: str = "first",
     max_resolution: int | None = None,
+    xml_root: ET.Element | None = None,
 ) -> MaterialLibrary:
     """Convert one OpenPBR MaterialX document into a material library.
 
@@ -838,12 +836,18 @@ def convert_document(
     derived texture is an error. With ``texture_dir`` every such input is baked into a PNG under
     that directory (deduplicated by content hash) and roughness/metalness maps become one ORM
     texture. ``output_dir`` is where the TOML will be written; texture paths are made relative
-    to it. A UDIM material yields one variant per tile named ``<material>_<tile>``.
+    to it. A UDIM material yields one variant per tile named ``<material>_<tile>``. ``xml_root``
+    lets a composed-USD adapter reuse this path with an already-resolved in-memory MaterialX graph;
+    ordinary file conversion leaves it unset.
     """
     source_file = Path(source_file)
     output_dir = Path(output_dir) if output_dir is not None else source_file.parent
-    root, normalized = mtlx_graph.load_xml(
-        source_file, normalize_udim=normalize_udim, normalized_dir=normalized_dir
+    root, normalized = (
+        (xml_root, None)
+        if xml_root is not None
+        else mtlx_graph.load_xml(
+            source_file, normalize_udim=normalize_udim, normalized_dir=normalized_dir
+        )
     )
 
     _validate_openpbr(root)
@@ -1052,8 +1056,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--duplicate-inputs",
         choices=mtlx_graph.DUPLICATE_POLICIES,
         default="first",
-        help="Resolution of an input declared twice on one node (default: first, as MaterialX "
-        "resolves getInput; 'error' is its validator)",
+        help="Resolution of an input declared twice on one node (default: first, matching the "
+        "MaterialX XML reader; 'last' is explicit compatibility and 'error' is strict)",
     )
     parser.add_argument(
         "--manifest",

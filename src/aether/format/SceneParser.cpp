@@ -129,6 +129,10 @@ void applyRender(const toml::table& render, SceneDesc& desc) {
     if (const auto v = render["environment_map"].value<std::string>()) {
         desc.envMapFile = *v;
     }
+    if (const auto* rotation = render.get("environment_rotation")) {
+        // The zero sentinel makes malformed input visible to validateEnvironmentRotation().
+        desc.environmentRotation = asQuat(*rotation).value_or(Quat{0.0F, 0.0F, 0.0F, 0.0F});
+    }
     if (const auto v = render["working_color_space"].value<std::string>()) {
         desc.workingColorSpace = *v;
     }
@@ -172,6 +176,24 @@ bool validateHaze(const SceneDesc& desc, std::string* errorMessage) {
         *errorMessage = "[haze] needs both density (per metre, at least 0) and height (metres, above 0)";
     }
     return false;
+}
+
+bool validateEnvironmentRotation(SceneDesc& desc, std::string* errorMessage) {
+    if (!desc.environmentRotation) {
+        return true;
+    }
+    const Quat q = *desc.environmentRotation;
+    const float norm = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w) ||
+        !(norm > 0.0F) || !std::isfinite(norm)) {
+        if (errorMessage != nullptr) {
+            *errorMessage = "[render] environment_rotation must hold 4 finite numbers [qx, qy, qz, qw] "
+                            "forming a nonzero rotation";
+        }
+        return false;
+    }
+    desc.environmentRotation = sm::normalize(q);
+    return true;
 }
 
 using SectionFn = void (*)(const toml::table&, SceneDesc&);
@@ -402,6 +424,7 @@ void parseInstance(const toml::table& t, SceneDesc& desc) {
 
     // Material assignment — either a single whole-mesh override or a per-group map.
     readMaterials(t, inst.materialName, inst.groupMaterials);
+    inst.matte = t["matte"].value_or<bool>(false);
 
     // Placement TRS (same shared keys / semantics as the camera block).
     const Trs trs = readTrs(t);
@@ -426,6 +449,7 @@ void parseNode(const toml::table& t, SceneDesc& desc) {
 
     node.meshName = t["mesh"].value_or<std::string>("");
     readMaterials(t, node.materialName, node.groupMaterials);
+    node.matte = t["matte"].value_or<bool>(false);
 
     const Trs trs = readTrs(t);
     node.translation = trs.translation;
@@ -841,7 +865,7 @@ std::optional<SceneDesc> SceneParser::parse(const std::filesystem::path& sceneFi
     resolveSection(root, "tonemap", baseDir, desc, applyTonemap);
     resolveSection(root, "post_tonemap", baseDir, desc, applyPostTonemap);
     resolveSection(root, "haze", baseDir, desc, applyHaze);
-    if (!validateHaze(desc, errorMessage)) {
+    if (!validateHaze(desc, errorMessage) || !validateEnvironmentRotation(desc, errorMessage)) {
         return std::nullopt;
     }
 

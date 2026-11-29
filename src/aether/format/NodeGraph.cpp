@@ -131,6 +131,7 @@ bool resolveNodes(SceneDesc& desc, std::string* error, const std::size_t authore
                 inst.scale = worldS[i];
                 inst.materialName = node.materialName;
                 inst.groupMaterials = node.groupMaterials;
+                inst.matte = node.matte;
             } else {
                 InstanceDesc inst{};
                 inst.meshName = node.meshName;
@@ -139,6 +140,7 @@ bool resolveNodes(SceneDesc& desc, std::string* error, const std::size_t authore
                 inst.scale = worldS[i];
                 inst.materialName = node.materialName;
                 inst.groupMaterials = node.groupMaterials;
+                inst.matte = node.matte;
                 desc.instances.push_back(std::move(inst));
             }
             ++nextSlot;

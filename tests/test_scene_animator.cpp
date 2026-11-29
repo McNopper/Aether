@@ -1141,6 +1141,7 @@ void expectSceneEqual(const aether::SceneDesc& a, const aether::SceneDesc& b) {
     EXPECT_EQ(a.maxDepth, b.maxDepth);
     EXPECT_EQ(a.envUnitNits, b.envUnitNits);
     EXPECT_EQ(a.envMapFile, b.envMapFile);
+    EXPECT_EQ(a.environmentRotation, b.environmentRotation);
     EXPECT_EQ(a.tonemapper, b.tonemapper);
     EXPECT_EQ(a.postTonemapRenderer, b.postTonemapRenderer);
     EXPECT_EQ(a.workingColorSpace, b.workingColorSpace);
@@ -1212,6 +1213,7 @@ void expectSceneEqual(const aether::SceneDesc& a, const aether::SceneDesc& b) {
         EXPECT_EQ(a.nodes[i].meshName, b.nodes[i].meshName);
         EXPECT_EQ(a.nodes[i].materialName, b.nodes[i].materialName);
         EXPECT_EQ(a.nodes[i].groupMaterials, b.nodes[i].groupMaterials);
+        EXPECT_EQ(a.nodes[i].matte, b.nodes[i].matte);
         EXPECT_EQ(a.nodes[i].description, b.nodes[i].description);
         EXPECT_EQ(a.nodes[i].tags, b.nodes[i].tags);
     }
@@ -1241,6 +1243,7 @@ void expectSceneEqual(const aether::SceneDesc& a, const aether::SceneDesc& b) {
         EXPECT_EQ(a.instances[i].scale, b.instances[i].scale);
         EXPECT_EQ(a.instances[i].materialName, b.instances[i].materialName);
         EXPECT_EQ(a.instances[i].groupMaterials, b.instances[i].groupMaterials);
+        EXPECT_EQ(a.instances[i].matte, b.instances[i].matte);
     }
 
     ASSERT_EQ(a.skins.size(), b.skins.size());

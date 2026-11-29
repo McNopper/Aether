@@ -229,6 +229,9 @@ The Python tools have their own test scripts; they are not registered with CTest
 
 ```bash
 python tools/mtlx_to_aether/tests/run_tests.py
+python tools/scene_to_aether/tests/run_tests.py
+python tools/usd_to_aether/tests/run_tests.py   # requires OpenUSD pxr, NumPy and Pillow
+python tools/gltf_to_aether/tests/run_tests.py
 python tools/test_obj_transform.py
 python tools/test_obj_bounds.py
 python tools/test_omm_bake.py
@@ -432,6 +435,7 @@ Each of the five sections is optional. Only the keys that are present are applie
 | `max_depth` | integer | Maximum ray depth |
 | `environment_map` | string | Equirectangular EXR used as image-based lighting |
 | `environment_unit_nits` | number | cd/m² per unit of the environment map's values |
+| `environment_rotation` | 4 numbers | Environment-map/local-to-world rotation `[qx, qy, qz, qw]`; normalized on load, nonzero and finite. Absent: identity. Lookups use the inverse rotation; importance-sampled directions use the forward rotation without changing their PDF |
 | `working_color_space` | string | Scene-referred working colour space: `lin_rec2020_scene`, `lin_rec709_scene`, or `lin_ap1_scene` (ACEScg). Absent: the consumer's default (Rec.2020). All assets are converted into it |
 
 `[camera]`:
@@ -567,6 +571,7 @@ rotate_y = 180.0
 | `mesh` | string | Required; names a declared mesh |
 | `material` | string | Material of the whole mesh |
 | `materials` | table | Per-sub-mesh materials; an entry overrides `material` for that sub-mesh |
+| `matte` | bool | Opaque primary-camera-ray black holdout; secondary and shadow rays still intersect the instance. Partial opacity is rejected by the consumer |
 | `translate`, `rotate`, `rotate_x`, `rotate_y`, `rotate_z`, `scale` | see [Transforms](#transforms) | Placement in world space |
 
 The key of a `materials` entry names a sub-mesh. A sub-mesh keeps both labels its OBJ file gives
@@ -590,6 +595,7 @@ every node that has a mesh.
 | `parent` | string | Parent node id; absent or empty means a root node |
 | `mesh` | string | Optional. A node without a mesh is a grouping node: it places nothing and only transforms its children |
 | `material`, `materials` | string, table | Same meaning as on an instance |
+| `matte` | bool | Per-node opaque primary-ray holdout, copied to the resolved instance |
 | `translate`, `rotate`, `rotate_x`, `rotate_y`, `rotate_z`, `scale` | see [Transforms](#transforms) | Transform relative to the parent |
 | `description` | string | Optional prose describing the node and its subtree; never affects rendering |
 | `tags` | array of strings | Optional keywords for the node and its subtree; never affects rendering |

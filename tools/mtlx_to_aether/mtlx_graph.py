@@ -64,10 +64,9 @@ LUMA_REC709 = (0.2126, 0.7152, 0.0722)
 # to use the direct exponent ``in^gamma`` instead.
 COLORCORRECT_GAMMA_RECIPROCAL = True
 
-# MaterialX keeps a node's inputs in declaration order: ``getInput(name)`` returns the first input
-# of that name, while its validator reports "Duplicate child name found" for the document. The
-# converter therefore defaults to the runtime behavior (first wins) and reports every duplicate;
-# ``last`` and ``error`` select the other two readings.
+# MaterialX 1.39's XML reader retains the first child and skips later duplicate names before
+# document validation. The converter defaults to that behavior but also reports the raw duplicates;
+# ``last`` is an explicit compatibility reading and ``error`` is this converter's strict policy.
 DUPLICATE_POLICIES = ("first", "last", "error")
 
 

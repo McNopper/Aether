@@ -354,7 +354,8 @@ TEST(SceneParser, RenderGroupResolvedFromReferencePreset) {
                     "samples_per_pixel = 128\n"
                     "max_depth = 12\n"
                     "environment_map = \"studio.exr\"\n"
-                    "environment_unit_nits = 5000\n"};
+                    "environment_unit_nits = 5000\n"
+                    "environment_rotation = [0.0, 0.0, 2.0, 2.0]\n"};
     ASSERT_TRUE(f.scene.has_value());
     ASSERT_TRUE(f.scene->spp.has_value());
     EXPECT_EQ(*f.scene->spp, 128U);
@@ -364,6 +365,23 @@ TEST(SceneParser, RenderGroupResolvedFromReferencePreset) {
     EXPECT_EQ(*f.scene->envMapFile, "studio.exr");
     ASSERT_TRUE(f.scene->envUnitNits.has_value());
     EXPECT_FLOAT_EQ(*f.scene->envUnitNits, 5000.0F);
+    ASSERT_TRUE(f.scene->environmentRotation.has_value());
+    expectQuatNear(*f.scene->environmentRotation, 0.0F, 0.0F, std::sqrt(0.5F), std::sqrt(0.5F));
+}
+
+TEST(SceneParser, EnvironmentRotationAbsentByDefault) {
+    const auto scene = aether::SceneParser::parse(assetsDir() / "cornell_classic.scene.toml");
+    ASSERT_TRUE(scene.has_value());
+    EXPECT_FALSE(scene->environmentRotation.has_value());
+}
+
+TEST(SceneParser, RejectsInvalidEnvironmentRotation) {
+    for (const auto* body : {"[render]\nenvironment_rotation = [0.0, 0.0, 0.0, 0.0]\n",
+                             "[render]\nenvironment_rotation = [0.0, 0.0, 1.0]\n"}) {
+        NodeScene f("bad_environment_rotation", body);
+        ASSERT_FALSE(f.scene.has_value()) << f.error;
+        EXPECT_NE(f.error.find("environment_rotation"), std::string::npos) << f.error;
+    }
 }
 
 TEST(SceneParser, WorkingColorSpaceAbsentByDefault) {
@@ -837,6 +855,35 @@ materials = { LeftWall = "RedWall", RightWall = "GreenWall" }
     EXPECT_EQ(f.scene->instances[0].materialName, "Floor");
     EXPECT_EQ(f.scene->instances[0].groupMaterials.at("LeftWall"), "RedWall");
     EXPECT_EQ(f.scene->instances[0].groupMaterials.at("RightWall"), "GreenWall");
+}
+
+TEST(SceneParser, MatteIsPerInstanceAndCopiedFromNodes) {
+    NodeScene f{"matte_instances",
+                R"toml([[mesh]]
+name = "shared"
+path = "shared.obj"
+
+[[instance]]
+mesh = "shared"
+matte = true
+
+[[node]]
+id = "matte_node"
+mesh = "shared"
+matte = true
+
+[[node]]
+id = "ordinary_node"
+mesh = "shared"
+)toml"};
+    ASSERT_TRUE(f.scene.has_value()) << f.error;
+    ASSERT_EQ(f.scene->instances.size(), 3U);
+    EXPECT_TRUE(f.scene->instances[0].matte);  // flat [[instance]]
+    EXPECT_TRUE(f.scene->instances[1].matte);  // matte node
+    EXPECT_FALSE(f.scene->instances[2].matte); // same mesh, ordinary placement
+    ASSERT_EQ(f.scene->nodes.size(), 2U);
+    EXPECT_TRUE(f.scene->nodes[0].matte);
+    EXPECT_FALSE(f.scene->nodes[1].matte);
 }
 
 // ── Node metadata (META2) ───────────────────────────────────────────────────

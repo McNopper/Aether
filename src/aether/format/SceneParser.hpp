@@ -21,7 +21,8 @@ namespace aether {
 ///   material_libraries = ["name.materials.toml", ...]  # single string also ok
 ///
 ///   [render]        samples_per_pixel, max_depth, environment_map,
-///                   environment_unit_nits,
+///                   environment_unit_nits, environment_rotation ([qx,qy,qz,qw],
+///                   environment-map/local direction to world; normalized; absent = identity),
 ///                   working_color_space ("lin_rec2020_scene" | "lin_rec709_scene")
 ///   [camera]        translate, rotate ([qx,qy,qz,qw]), rotate_x, rotate_y, rotate_z,
 ///                   scale, vertical_field_of_view, ev100   (rotate wins over Euler;
@@ -67,6 +68,7 @@ namespace aether {
 ///     material = "Mat"                     (whole-mesh override)
 ///       or
 ///     materials = { Group = "Mat", ... }   (per-OBJ-group overrides)
+///     matte = true                          (opaque primary-ray black holdout)
 ///     translate, rotate ([qx,qy,qz,qw]), rotate_x, rotate_y, rotate_z,
 ///     scale (number or [x,y,z])   (rotate wins over Euler; XYZ order)
 ///
@@ -82,6 +84,7 @@ namespace aether {
 ///                                          node that places nothing itself)
 ///     material / materials                 (optional, exactly the instance
 ///                                          material bindings)
+///     matte = true                          (optional opaque primary-ray holdout)
 ///
 /// Resolution: the parser validates the graph — duplicate node id, unknown
 /// parent id, or a parent cycle are parse ERRORS naming the offending id

@@ -9,7 +9,6 @@ bl_info = {
     "support": "COMMUNITY",
 }
 
-import json
 import math
 import re
 import struct
@@ -29,6 +28,14 @@ from bpy.props import (
 from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Euler, Matrix, Quaternion, Vector
+from scene_to_aether.defaults import write_default_openpbr
+from scene_to_aether.format import (
+    camera_path as _camera_path,
+    format_value as _format_value,
+    quote as _quote,
+    single_precision_text as _single_precision_text,
+    unique_name,
+)
 
 # Blender is Z-up / -Y-forward; Aether (like glTF) is Y-up / -Z-forward.
 # CONV is the axis swizzle (x, y, z)_blender -> (x, z, -y)_aether, i.e. a -90°
@@ -78,86 +85,8 @@ def _premultiply_rotation(x, y, z, w):
     return [quat[1], quat[2], quat[3], quat[0]]
 
 
-def _quote(value: str) -> str:
-    return json.dumps(value)
-
-
-class _TomlFloat:
-    """A float that is already reduced to its shortest TOML text."""
-
-    def __init__(self, text: str) -> None:
-        self.text = text
-
-
-def _single_precision_text(value: float) -> _TomlFloat:
-    """The shortest decimal that parses back to the single-precision value
-    Blender stores (a float property is 32 bit), written as a float literal:
-    0.0012 stays 0.0012 instead of the 0.0012000000569969416 its widened form
-    prints as, and 220 stays 220.0."""
-    packed = struct.pack("<f", value)
-    # A whole number reads best in plain notation (220.0, not 2.2e+02).
-    candidates = (
-        [f"{value:.1f}"] if float(value).is_integer() and abs(value) < 1.0e15 else []
-    )
-    candidates += [f"{value:.{digits}g}" for digits in range(1, 10)]
-    for text in candidates:
-        if struct.pack("<f", float(text)) == packed:
-            if "e" not in text and "." not in text:
-                text += ".0"
-            return _TomlFloat(text)
-    return _TomlFloat(repr(value))
-
-
-def _format_value(value) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int) and not isinstance(value, bool):
-        return str(value)
-    if isinstance(value, _TomlFloat):
-        return value.text
-    if isinstance(value, float):
-        return repr(float(value))
-    if isinstance(value, str):
-        return _quote(value)
-    if isinstance(value, Path):
-        return _quote(str(value))
-    if isinstance(value, dict):
-        # TOML inline table: { k = v, ... } (the [[mesh]] bounds block).
-        return (
-            "{ "
-            + ", ".join(f"{key} = {_format_value(v)}" for key, v in value.items())
-            + " }"
-        )
-    if isinstance(value, Sequence):
-        return "[" + ", ".join(_format_value(item) for item in value) + "]"
-    raise TypeError(f"Unsupported TOML value: {type(value)!r}")
-
-
-def _sanitize_filename(name: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("._")
-    return cleaned or "object"
-
-
-def _scene_stem(path: Path) -> str:
-    name = path.name
-    if name.endswith(".scene.toml"):
-        return name[: -len(".scene.toml")]
-    return path.stem
-
-
-def _camera_path(scene_path: Path) -> Path:
-    return scene_path.with_name(f"{_scene_stem(scene_path)}.camera.toml")
-
-
 def _obj_export_path(export_dir: Path, obj_name: str, used: set[str]) -> Path:
-    base = _sanitize_filename(obj_name)
-    candidate = base
-    suffix = 1
-    while candidate in used:
-        suffix += 1
-        candidate = f"{base}_{suffix}"
-    used.add(candidate)
-    return export_dir / f"{candidate}.obj"
+    return export_dir / f"{unique_name(obj_name, used)}.obj"
 
 
 def _select_only(objects: Iterable[bpy.types.Object]) -> None:
@@ -215,6 +144,47 @@ def _obj_stats(obj_path: Path) -> dict[str, object] | None:
     }
 
 
+def _prepare_default_faces(obj: bpy.types.Object):
+    """Temporarily bind invalid/empty face assignments to openpbr_default.
+
+    Returns the appended slot index, original polygon indices and active slot. No source
+    slot is rebuilt, so None slots survive restoration unchanged.
+    """
+    materials = obj.data.materials
+    polygons = obj.data.polygons
+    needs_default = any(
+        polygon.material_index < 0 or polygon.material_index >= len(materials) or
+        materials[polygon.material_index] is None
+        for polygon in polygons
+    )
+    if not needs_default:
+        return None
+    default = bpy.data.materials.get("openpbr_default")
+    if default is None:
+        default = bpy.data.materials.new("openpbr_default")
+    default_index = materials.find("openpbr_default")
+    appended = None
+    if default_index < 0:
+        materials.append(default)
+        appended = default_index = len(materials) - 1
+    original_indices = [polygon.material_index for polygon in polygons]
+    for polygon, original in zip(polygons, original_indices):
+        if original < 0 or original >= len(materials) - (1 if appended is not None else 0) or materials[original] is None:
+            polygon.material_index = default_index
+    return appended, original_indices, obj.active_material_index
+
+
+def _restore_default_faces(obj: bpy.types.Object, state) -> None:
+    if state is None:
+        return
+    appended, original_indices, active_index = state
+    for polygon, original in zip(obj.data.polygons, original_indices):
+        polygon.material_index = original
+    if appended is not None:
+        obj.data.materials.pop(index=appended)
+    obj.active_material_index = active_index
+
+
 def _export_obj_file(
     obj: bpy.types.Object,
     obj_path: Path,
@@ -223,6 +193,11 @@ def _export_obj_file(
 ) -> None:
     prev_active = bpy.context.view_layer.objects.active
     prev_selected = [o for o in bpy.context.selected_objects]
+    default_faces = _prepare_default_faces(obj)
+    if default_faces is not None and len(obj.data.materials) > 1:
+        # A mixed bound/unbound mesh needs usemtl regions even if only one authored slot
+        # was non-empty before the default was added.
+        export_materials = True
     # Export the mesh in LOCAL space (not baked): temporarily clear the world
     # transform so the OBJ holds local geometry. World placement (scale, rotate,
     # translate) is exported separately in the scene TRS. The OBJ exporter's
@@ -306,6 +281,7 @@ def _export_obj_file(
             converted_lines.append(line)
         obj_path.write_text("\n".join(converted_lines) + "\n", encoding="utf-8", newline="\n")
     finally:
+        _restore_default_faces(obj, default_faces)
         obj.matrix_world = saved_matrix
         bpy.context.view_layer.update()
         bpy.ops.object.select_all(action="DESELECT")
@@ -712,7 +688,7 @@ def _node_block(
     if mesh_name is not None:
         block["mesh"] = mesh_name
         slots = [m for m in obj.data.materials if m is not None]
-        if len(slots) > 1:
+        if len(slots) > 1 or len(used_materials) > 1:
             # NAME-only bindings (NEVER parameters - Blender materials are not
             # OpenPBR and are deliberately not converted, see tools/README).
             # The keys are the OBJ's `usemtl` names - the labels Aether's
@@ -728,6 +704,8 @@ def _node_block(
                 block["materials"] = {name: name for name in used_materials}
         elif obj.active_material:
             block["material"] = obj.active_material.name
+        else:
+            block["material"] = "openpbr_default"
     # META2 (agent-legible context, never affects rendering): custom property
     # `description` (string) and `tags` (comma-separated string or list).
     raw_description = obj.get("description")
@@ -1540,6 +1518,17 @@ def _write_scene_toml(
     meta_links: list[tuple[str, dict[str, object]]] | None = None,
     lights: list[dict[str, object]] | None = None,
 ) -> None:
+    material_libraries = list(material_libraries)
+    uses_default = any(
+        node.get("material") == "openpbr_default" or
+        "openpbr_default" in node.get("materials", {}).values()
+        for node in nodes
+    )
+    if uses_default:
+        write_default_openpbr(scene_path.parent / "openpbr_default.materials.toml")
+        if "openpbr_default.materials.toml" not in material_libraries:
+            material_libraries.append("openpbr_default.materials.toml")
+
     lines: list[str] = []
     if material_libraries:
         lines.append(

@@ -111,6 +111,8 @@ struct InstanceDesc {
     /// Per-sub-mesh material overrides: OBJ `usemtl` material name or `o`/`g`
     /// group name → material name.
     std::unordered_map<std::string, std::string> groupMaterials;
+    /// Opaque primary-camera-ray black holdout; secondary and shadow rays still intersect it.
+    bool matte = false;
 };
 
 /// A scene-graph node: a named, optionally parented TRS placement.
@@ -138,6 +140,8 @@ struct NodeDesc {
     /// material name or `o`/`g` group name).
     std::string materialName;
     std::unordered_map<std::string, std::string> groupMaterials;
+    /// Per-node opaque primary-ray holdout, copied to its resolved instance.
+    bool matte = false;
 
     /// META2 - agent-legible hierarchy context: what this node and its subtree
     /// ARE (prose, e.g. "left arm of the shaderball rig; children are its
@@ -365,6 +369,8 @@ struct SceneDesc {
     std::optional<std::uint32_t> maxDepth;          ///< maximum ray bounce depth
     std::optional<float> envUnitNits;               ///< cd/m² per unit EXR value
     std::optional<std::string> envMapFile;          ///< equirect EXR IBL path (relative)
+    /// Environment-map/local direction to world rotation, xyzw; absent = identity.
+    std::optional<Quat> environmentRotation;
     std::optional<std::string> tonemapper;          ///< raw `tonemapper` token (e.g. "agx")
     std::optional<std::string> postTonemapRenderer; ///< raw `renderer` token (e.g. "green_screen")
     /// Raw `working_color_space` token from [render]

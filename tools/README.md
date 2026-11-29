@@ -2,7 +2,7 @@
 
 Helper tools for authoring and preparing Aether assets: scenes, materials and geometry. Most Python
 tools use the standard library only and need no build step; the MaterialX graph/packaging tools also
-use NumPy and Pillow, and `tools/rotate_latlong.py` uses OpenEXR for file I/O. `aether-validate` is a small C++
+use NumPy and Pillow, `usd_to_aether` needs OpenUSD's `pxr`, and `tools/rotate_latlong.py` uses OpenEXR for file I/O. `aether-validate` is a small C++
 program built together with the library. The file format the tools write is described in the
 [repository README](../README.md#file-format-reference).
 
@@ -16,6 +16,9 @@ Blender has no OpenPBR surface. The intended workflow with Blender is therefore:
 |------|---------|
 | [`aether-validate`](#scene-validator-aether-validate) | Check a scene file the way the library reads it |
 | [`blender_to_aether`](#blender-scene-exporter-blender_to_aether) | Export a Blender scene: scene TOML, camera preset, OBJ files, animation, skinning, morph targets |
+| [`usd_to_aether`](#direct-usd-scene-converter-usd_to_aether) | Convert composed OpenUSD directly to Aether, including OpenPBR/MaterialX graphs |
+| [`gltf_to_aether`](#scene-only-gltf-converter-gltf_to_aether) | Convert glTF/GLB scenes and geometry; use external OpenPBR materials |
+| `scene_to_aether` | Shared import-neutral IR, transform/UV rules, default material and scene/OBJ writers |
 | [`tools/blender_usd_audit.py`](#usd-metadata-audit) | Read composed USD bindings, UVs, visibility, matte flags, lights and cameras without importing the scene |
 | [`tools/rotate_latlong.py`](#lat-long-environment-rotation) | Rotate an equirectangular EXR by XYZ Euler degrees without changing radiance |
 | [`mtlx_to_aether`](#materialx-to-toml-converter-mtlx_to_aether) | Convert an OpenPBR MaterialX library to a TOML material library |
@@ -86,8 +89,9 @@ The exporter only writes material *names*; the materials themselves are authored
 
 ### Install
 
-Copy `tools/blender_to_aether/` into the Blender add-ons folder and enable *Aether Scene
-Exporter*. Or run it headless:
+Copy `tools/blender_to_aether/` and the sibling `tools/scene_to_aether/` into the Blender
+add-ons folder and enable *Aether Scene Exporter*. The shared sibling supplies the import-neutral
+formatting/default-material code. Or run headless from the repository:
 
 ```bash
 blender --background --python-expr "import sys; sys.path.append('tools'); \
@@ -149,7 +153,9 @@ blocks; the parser compounds the node graph into its flat instance list itself.
   so the negative world transform restores outward winding and geometric normals agree with the
   inverse-transpose shading normals.
 - A mesh object additionally binds `mesh` and, when it has materials, `material` or `materials`
-  (below). Objects without mesh data (empties, collection instances, lights, the scene camera)
+  (below). An otherwise-unbound mesh receives `openpbr_default` and the exporter writes
+  "openpbr_default.materials.toml", containing the explicit OpenPBR 1.1.2 defaults in Aether units.
+  Objects without mesh data (empties, collection instances, lights, the scene camera)
   become grouping nodes; their children still parent to them.
 - Objects that share one mesh datablock (Blender instancing) share one OBJ and one `[[mesh]]`;
   each object is a node that references the mesh. The first exported object that uses the datablock
@@ -468,14 +474,16 @@ scale 6.1585 under a root scale of 0.01):
 
 The last line is the stage's own lighting in metres. For that stage the export options are
 `source_meters_per_unit = 0.01` and the default efficacy; with USD's camera exposure kept (EV100 0)
-the exported numbers are USD's numbers. A normalized USD SphereLight also needs no correction of
-its far-field intensity. USD defines `intensity` as base luminance and Normalize divides it by the
-sphere's surface area `4πr²`; a Lambertian sphere's far-field luminous intensity is its luminance
-times projected area `πr²`, hence USD intensity / 4. Blender's imported `energy = intensity * π`
-and its point-light rule `I = energy / 4π` produce the same value. The radius is not silently lost:
+the exported numbers are USD's numbers. A normalized USD SphereLight still needs the scene's
+unit-conversion scale on its far-field intensity. USD defines `intensity` as base luminance and
+Normalize divides it by the sphere's surface area `4πr²`; the far-field luminous intensity is its
+luminance times projected area `πr²`, hence USD intensity / 4 in stage units. Converting the scene's
+distances to metres then multiplies candela/lumen by `metersPerUnit²` to preserve irradiance.
+Blender's imported `energy = intensity * π`, its point-light rule `I = energy / 4π`, and the
+exporter's `source_meters_per_unit` scale produce that result. The radius is not silently lost:
 the exporter reports its value after `source_meters_per_unit` and states that Aether uses an ideal
 point. `LEDmeetMat` therefore reports 3 source units = 0.03 m, while keeping the correct far-field
-flux; no ×4 intensity factor is applied.
+flux; no extra ×4 intensity factor is applied.
 
 ### Scene-level output
 
@@ -520,6 +528,83 @@ reported, so the warning is not shown: a scene in imperial units or with a scale
 | `opacity_micromaps` | Produced by `tools/omm_bake.py` and assembled in the scene by hand |
 | Flat `[[instance]]` blocks | Every object becomes a `[[node]]`; the parser resolves the same flat list |
 | `[meta]` `schema`, `version`, `model`, `units`, `assembly` | The parser's defaults hold for an export (`aether-scene`, `1`, `openpbr`, `m`, empty); `title` and `description` are the two keys the export writes |
+
+## Direct USD scene converter: `usd_to_aether`
+
+`usd_to_aether` reads the composed stage through OpenUSD `pxr`, without Blender. The pipeline is
+**source importer → shared Aether IR → shared scene/OBJ writer**; the IR and writer also serve the
+glTF frontend. The IR uses metres, Y-up, −Z forward, xyzw quaternions and Aether's UV orientation.
+
+```bash
+python -m usd_to_aether input.usda out/scene.scene.toml --camera renderCam_mainCU --force
+```
+
+- Reads nodes/transforms, visibility, mesh topology, indexed and constant/uniform/vertex/
+  face-varying UVs and normals, material bindings and `materialBind` GeomSubsets, perspective
+  cameras, punctual/rect lights and dome environments. Subset assignments precede fan triangulation.
+- Converts composed OpenPBR/MaterialX networks to in-memory MaterialX documents and reuses
+  `mtlx_to_aether` for graph evaluation, texture baking, UDIM variants and material TOML. USD's
+  value-producing attributes resolve direct values, Material interface inputs and broken/valid
+  connections; a stale value beside a winning interface connection is not mistakenly preferred.
+  Image assets resolve against their authoring layer, and per-face UDIM variants are bound in the IR.
+  Raw duplicate MaterialX inputs are reported in the conversion JSON. The default `first` policy
+  matches MaterialX/OpenUSD's XML reader; `--duplicate-inputs last` is an explicit source-renderer
+  compatibility reading, not ordinary USD composition, and `error` rejects duplicate declarations.
+- `--camera` accepts a prim name/path. `--gate-width-mm` applies one explicit global camera gate
+  with `--width`/`--height`; omitting it preserves the authored vertical aperture. `--ev100` and
+  `--exposure-compensation-ev` control the imaging pipeline separately from scene content.
+- Otherwise-unbound faces receive the explicit `openpbr_default` library. `--no-materials` skips
+  composed-material conversion; `--material-library` references external OpenPBR libraries.
+  `--max-resolution` applies one uniform texture resource limit.
+- Preset references are omitted by default for arbitrary output directories. Inline render/camera/
+  tonemap settings are available through the CLI; no malformed asset-tree-relative preset is written.
+
+Source limitations are explicit. Editable nodes require representable TRS; `--flatten-world` instead
+bakes exact static world matrices into positions/normals, including shear and mirrored winding.
+`--refine` evaluates the restricted Catmull–Clark path (no crease/hole attributes, `edgeAndCorner`
+boundaries and Catmull–Clark triangle rules), including independent UV/normal seam topology; other
+subdivision fails explicitly. `--allow-unrefined` is a diagnostic cage export. Opaque matte objects
+are preserved as primary-ray holdouts (`--matte-policy preserve`, the default); `omit` is diagnostic
+only. Dome world rotation is preserved as `[render] environment_rotation`; the explicit
+`--dome-policy unoriented` switch exists only for controlled diagnostics. Only lat-long maps and the
+Y/scene pole convention on a Y-up stage are accepted; other mappings fail explicitly.
+Color-temperature lights,
+non-normalized sphere lights, animation, skins and morph targets are not
+converted. The current importer supports Y-up stages and ordinary composed prims, not USD instance
+proxies. Use the source renderer/Storm for visual inspection, but never as the volumetric oracle.
+
+The `pxr` test suite covers composed values/interface precedence, direct geometry/UVs, subsets,
+camera/light units, subdivision rejection and corrupt-input controls:
+
+```bash
+python tools/usd_to_aether/tests/run_tests.py  # Python with pxr, NumPy and Pillow
+```
+
+## Scene-only glTF converter: `gltf_to_aether`
+
+`gltf_to_aether` imports `.gltf`/`.glb` scenes into the same IR and writer. It supports triangle
+accessors (including interleaved and normalized buffers), nodes/TRS/matrices, perspective cameras
+and `KHR_lights_punctual` with the specification's candela/lux units.
+
+```bash
+python -m gltf_to_aether input.glb out/scene.scene.toml --camera Camera --force
+python -m gltf_to_aether input.gltf out/scene.scene.toml --material-map Slot=MyOpenPBRMaterial \
+  --material-library materials/my_openpbr.materials.toml
+```
+
+**glTF's metallic-roughness material is not approximated as OpenPBR.** Only material-slot names are
+retained; `--material-map` renames a slot to an externally authored OpenPBR material. Otherwise
+unbound faces receive `openpbr_default`. No `pbrMetallicRoughness` factor is emitted. The converter
+currently rejects non-triangle modes, sparse accessors, non-perspective cameras, negative scale and
+non-TRS matrices rather than changing their meaning. Animation, skins, morphs and textures used only
+by glTF materials are not converted.
+
+```bash
+python tools/gltf_to_aether/tests/run_tests.py
+```
+
+The standard-library test uses an embedded GLB with geometry, UVs, cameras, lights, an explicit
+OpenPBR mapping and an unbound mesh. It also asserts that no glTF PBR factors leak into the scene.
 
 ## USD metadata audit
 
@@ -934,10 +1019,13 @@ the export options through the real operator, and the unchanged file of a light-
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_lights.py
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_camera.py
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_meshes.py
+blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_default.py
 ```
 
 The camera script checks horizontal, vertical and automatic sensor fit over landscape, square and
-portrait aspects, the sourced OpenPBR title-camera numbers, and invalid-aspect rejection.
+portrait aspects, the sourced OpenPBR title-camera numbers, and invalid-aspect rejection. The default
+script exports an unbound mesh through the real operator and parses both the scene binding and the
+explicit OpenPBR default library.
 
 ## Repository checks
 
