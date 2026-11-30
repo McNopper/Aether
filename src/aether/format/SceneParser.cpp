@@ -184,8 +184,8 @@ bool validateEnvironmentRotation(SceneDesc& desc, std::string* errorMessage) {
     }
     const Quat q = *desc.environmentRotation;
     const float norm = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
-    if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w) ||
-        !(norm > 0.0F) || !std::isfinite(norm)) {
+    if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w) || !(norm > 0.0F) ||
+        !std::isfinite(norm)) {
         if (errorMessage != nullptr) {
             *errorMessage = "[render] environment_rotation must hold 4 finite numbers [qx, qy, qz, qw] "
                             "forming a nonzero rotation";

@@ -365,10 +365,10 @@ struct LightDesc {
 struct SceneDesc {
     CameraDesc camera;
 
-    std::optional<std::uint32_t> spp;               ///< samples per pixel
-    std::optional<std::uint32_t> maxDepth;          ///< maximum ray bounce depth
-    std::optional<float> envUnitNits;               ///< cd/m² per unit EXR value
-    std::optional<std::string> envMapFile;          ///< equirect EXR IBL path (relative)
+    std::optional<std::uint32_t> spp;      ///< samples per pixel
+    std::optional<std::uint32_t> maxDepth; ///< maximum ray bounce depth
+    std::optional<float> envUnitNits;      ///< cd/m² per unit EXR value
+    std::optional<std::string> envMapFile; ///< equirect EXR IBL path (relative)
     /// Environment-map/local direction to world rotation, xyzw; absent = identity.
     std::optional<Quat> environmentRotation;
     std::optional<std::string> tonemapper;          ///< raw `tonemapper` token (e.g. "agx")
