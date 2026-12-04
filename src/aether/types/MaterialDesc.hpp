@@ -72,7 +72,7 @@ struct MaterialDesc {
     // ── coat (defaults per OpenPBR Surface spec) ───────────────────────────
     float coat_weight = 0.0F;
     Vec3 coat_color{1.0F, 1.0F, 1.0F};
-    float coat_roughness = 0.3F;
+    float coat_roughness = 0.0F; ///< OpenPBR v1.1.2 default (0.0)
     float coat_roughness_anisotropy = 0.0F;
     float coat_ior = 1.6F;       ///< OpenPBR v1.1.2 §coat default (1.6)
     float coat_darkening = 1.0F; ///< energy darkening at base/coat interface

@@ -335,6 +335,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--material-map", action="append", default=[],
                         help="Rename a glTF material slot to an external OpenPBR name: source=target")
     parser.add_argument("--material-library", action="append", default=[])
+    parser.add_argument("--convert-materials", action="store_true",
+                        help="Generate best-approximation OpenPBR 1.1.2 materials and an approximation report")
+    parser.add_argument("--prefer-dds", action="store_true",
+                        help="Prefer an existing same-stem DDS fallback for referenced images")
     parser.add_argument("--render-reference", default="")
     parser.add_argument("--tonemap-reference", default="")
     parser.add_argument("--tonemapper", choices=["aces", "agx", "reinhard", "hable"])
@@ -369,18 +373,37 @@ def main(argv: list[str] | None = None) -> int:
     tonemap = ({"reference": args.tonemap_reference} if args.tonemap_reference else
                {"tonemapper": args.tonemapper} if args.tonemapper else {})
     try:
+        converted_material_count = 0
         scene = import_gltf(args.input, scene_index=args.scene_index, camera=args.camera,
                             ev100=args.ev100,
                             exposure_compensation_ev=args.exposure_compensation_ev,
                             material_map=mapping, render=render,
                             tonemap=tonemap)
+        if args.convert_materials:
+            if __package__:
+                from .materials import convert_material, write_material_library
+            else:
+                from materials import convert_material, write_material_library
+            document = GltfDocument(args.input)
+            conversions = [convert_material(document.root, args.input, index, args.output.parent,
+                                            prefer_dds=args.prefer_dds)
+                           for index in range(len(document.root.get("materials", [])))]
+            for conversion in conversions:
+                conversion.source_name = mapping.get(conversion.source_name, conversion.source_name)
+            stem = args.output.name[:-len(".scene.toml")] if args.output.name.endswith(".scene.toml") else args.output.stem
+            material_output = args.output.with_name(stem + ".materials.toml")
+            if material_output.exists():
+                raise ConversionError(f"Material output exists: {material_output}")
+            write_material_library(conversions, material_output)
+            converted_material_count = len(conversions)
+            scene.material_libraries.append(material_output.name)
         scene.material_libraries.extend(args.material_library)
         if bind_default_material(scene):
             write_default_openpbr(args.output.parent / "openpbr_default.materials.toml")
         written = write_scene(scene, args.output)
         report = {"generator": "gltf_to_aether/1", "source": str(args.input),
                   "meshes": len(scene.meshes), "nodes": len(scene.nodes), "lights": len(scene.lights),
-                  "materials_converted": 0,
+                  "materials_converted": converted_material_count,
                   "material_libraries": scene.material_libraries,
                   "written": [str(path) for path in written]}
         report_path = args.output.with_suffix(".conversion.json")

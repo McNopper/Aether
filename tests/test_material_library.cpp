@@ -116,6 +116,22 @@ TEST(MaterialLibrary, ModelDefaultsToOpenPbr) {
     EXPECT_EQ(mat->model, "openpbr");
 }
 
+TEST(MaterialLibrary, OmittedCoatRoughnessUsesOpenPbrDefault) {
+    // OpenPBR 1.1.2's omitted coat_roughness is zero, independently of coat_weight.
+    MaterialFixture omitted{"[Coated]\ncoat_weight = 1.0\n"};
+    ASSERT_TRUE(omitted.loaded);
+    const auto mat = omitted.lib.get("Coated");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_FLOAT_EQ(mat->coat_roughness, 0.0F);
+
+    // Pass-to-pass: an authored nondefault value must still survive the parser unchanged.
+    MaterialFixture authored{"[Coated]\ncoat_roughness = 0.3\n"};
+    ASSERT_TRUE(authored.loaded);
+    const auto authored_mat = authored.lib.get("Coated");
+    ASSERT_TRUE(authored_mat.has_value());
+    EXPECT_FLOAT_EQ(authored_mat->coat_roughness, 0.3F);
+}
+
 TEST(MaterialLibrary, ModelFileLevelAndPerMaterialOverride) {
     MaterialFixture f{"model = \"openpbr\"\n"
                       "[A]\nbase_color = [0.5, 0.5, 0.5]\n"

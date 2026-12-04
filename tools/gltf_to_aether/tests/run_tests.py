@@ -130,6 +130,21 @@ def main() -> int:
         cli_document = tomllib.loads(cli_output.read_text())
         expect("render" not in cli_document or "reference" not in cli_document["render"],
                "no malformed default preset reference")
+        cli_material_output = root / "cli_materials.scene.toml"
+        result = gltf_main([str(source), str(cli_material_output), "--camera", "Camera",
+                            "--material-map", "gltf_slot=ExternalOpenPBR", "--convert-materials"])
+        expect(result == 0, "CLI shared material conversion")
+        generated_library = root / "cli_materials.materials.toml"
+        expect(generated_library.is_file(), "CLI material library output")
+        generated = tomllib.loads(generated_library.read_text())
+        expect(generated["ExternalOpenPBR"]["base_color"] == [0.1, 0.2, 0.3],
+               "CLI exact baseColorFactor mapping")
+        expect(generated["ExternalOpenPBR"]["base_metalness"] == 0.9,
+               "CLI exact metallicFactor mapping")
+        expect((root / "cli_materials.materials.report.json").is_file(),
+               "CLI approximation report")
+        conversion_report = json.loads((root / "cli_materials.scene.conversion.json").read_text())
+        expect(conversion_report["materials_converted"] == 1, "CLI conversion report count")
         hierarchy_source = root / "hierarchy.glb"
         make_fixture(hierarchy_source, hierarchy_shear=True)
         try:
@@ -138,7 +153,7 @@ def main() -> int:
             expect("shear" in str(error) or "non-TRS" in str(error), "hierarchy-induced shear rejection")
         else:
             raise AssertionError("glTF hierarchy-induced shear was accepted")
-    print("gltf_to_aether: 20 checks passed")
+    print("gltf_to_aether: 26 checks passed")
     return 0
 
 
