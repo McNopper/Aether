@@ -148,6 +148,34 @@ struct VertexEqual {
     mesh.vertices.reserve(pending.m_indices.size());
     mesh.indices.reserve(pending.m_indices.size());
 
+    // OBJ corners without an authored `vn` normal used to fall back to a flat
+    // (0,1,0), which lit every non-horizontal surface with the wrong hemisphere
+    // (vertical walls rendered black under analytic lights). Generate
+    // area-weighted geometric normals per position instead.
+    bool anyMissingNormal = false;
+    for (const ObjIndex& oi : pending.m_indices) {
+        if (resolveIndex(oi.m_normal, normals.size()) < 0) {
+            anyMissingNormal = true;
+            break;
+        }
+    }
+    std::unordered_map<std::int32_t, Vec3> geometricNormals;
+    if (anyMissingNormal) {
+        for (std::size_t tri = 0; tri + 2 < pending.m_indices.size(); tri += 3) {
+            const std::int32_t p0 = resolveIndex(pending.m_indices[tri + 0].m_position, positions.size());
+            const std::int32_t p1 = resolveIndex(pending.m_indices[tri + 1].m_position, positions.size());
+            const std::int32_t p2 = resolveIndex(pending.m_indices[tri + 2].m_position, positions.size());
+            if (p0 < 0 || p1 < 0 || p2 < 0) {
+                continue;
+            }
+            const Vec3 fn = sm::cross(positions[static_cast<std::size_t>(p1)] - positions[static_cast<std::size_t>(p0)],
+                                      positions[static_cast<std::size_t>(p2)] - positions[static_cast<std::size_t>(p0)]);
+            geometricNormals[p0] += fn;
+            geometricNormals[p1] += fn;
+            geometricNormals[p2] += fn;
+        }
+    }
+
     for (const ObjIndex& oi : pending.m_indices) {
         const std::int32_t p = resolveIndex(oi.m_position, positions.size());
         const std::int32_t n = resolveIndex(oi.m_normal, normals.size());
@@ -158,8 +186,15 @@ struct VertexEqual {
         }
 
         const Vec3 pos = positions[static_cast<std::size_t>(p)];
-        const Vec3 nrm = (n >= 0 && std::cmp_less(n, normals.size())) ? normals[static_cast<std::size_t>(n)]
-                                                                      : Vec3(0.0F, 1.0F, 0.0F);
+        Vec3 nrm = Vec3(0.0F, 1.0F, 0.0F);
+        if (n >= 0 && std::cmp_less(n, normals.size())) {
+            nrm = normals[static_cast<std::size_t>(n)];
+        } else if (const auto gn = geometricNormals.find(p); gn != geometricNormals.end()) {
+            const float len2 = gn->second.x * gn->second.x + gn->second.y * gn->second.y + gn->second.z * gn->second.z;
+            if (len2 > 1.0e-16F) {
+                nrm = sm::normalize(gn->second);
+            }
+        }
         const Vec2 uv =
             (t >= 0 && std::cmp_less(t, texcoords.size())) ? texcoords[static_cast<std::size_t>(t)] : Vec2{0.0F, 0.0F};
 
