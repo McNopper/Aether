@@ -1,0 +1,37 @@
+material_libraries = ["probe.materials.toml"]
+[render]
+samples_per_pixel = 256
+max_depth = 12
+working_color_space = "lin_rec709_scene"
+environment_map = "bonifacio_aragon_stairs.exr"
+environment_unit_nits = 1.0
+[camera]
+translate = [0.0, 3.5, -13.0]
+rotate_x = -8.0
+rotate_y = 180.0
+vertical_field_of_view = 50.0
+ev100 = 0.0
+exposure_compensation_ev = 0.0
+focus_distance = 13.0
+[tonemap]
+tonomapper = "aces"
+
+[[mesh]]
+name = "sweep"
+path = "probe_sweep.obj"
+
+[[mesh]]
+name = "hero"
+path = "shader_ball.obj"
+
+[[instance]]
+id = "sweep"
+mesh = "sweep"
+material = "CheckerRig"
+
+[[instance]]
+id = "hero"
+mesh = "hero"
+rotate_y = 180.0
+scale = [2.0, 2.0, 2.0]
+materials = { BallSurface = "c_trans_coat_fuzz", BaseTop = "NeutralPlastic", BaseStem = "NeutralPlastic", BaseFoot = "NeutralPlastic", BallInner = "NeutralPlastic" }

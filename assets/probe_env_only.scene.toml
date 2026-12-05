@@ -1,0 +1,17 @@
+material_libraries = []
+[render]
+samples_per_pixel = 4
+max_depth = 1
+working_color_space = "lin_rec709_scene"
+environment_map = "bonifacio_aragon_stairs.exr"
+environment_unit_nits = 1.0
+[camera]
+translate = [0.0, 0.0, 0.0]
+rotate_x = 0.0
+rotate_y = 0.0
+vertical_field_of_view = 90.0
+ev100 = 0.0
+exposure_compensation_ev = 0.0
+focus_distance = 10.0
+[tonemap]
+tonomapper = "aces"

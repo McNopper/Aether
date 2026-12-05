@@ -1,0 +1,178 @@
+model = "openpbr"
+colorspace = "lin_rec709_scene"
+
+# Probe rig: checkered sweep (reads reflections/refractions) + neutral hero base.
+[CheckerRig]
+base_color = [1.0, 1.0, 1.0]
+map_base_color = "checker.png"
+map_base_color_colorspace = "srgb_rec709_scene"
+specular_roughness = 0.4
+
+[NeutralPlastic]
+base_color = [0.8, 0.8, 0.8]
+specular_roughness = 0.4
+
+[s_base_diffuse]
+base_color = [0.8, 0.1, 0.1]
+
+[s_base_diffuse_rough]
+base_color = [0.8, 0.8, 0.8]
+base_diffuse_roughness = 0.8
+
+[s_metal]
+base_metalness = 1.0
+base_color = [1.0, 0.766, 0.336]
+specular_roughness = 0.1
+
+[s_metal_rough]
+base_metalness = 1.0
+base_color = [0.9, 0.9, 0.9]
+specular_roughness = 0.5
+
+[s_spec_weight]
+specular_weight = 1.0
+specular_ior = 1.5
+specular_color = [0.8, 0.8, 1.0]
+base_color = [0.8, 0.1, 0.1]
+
+[s_spec_rough]
+specular_roughness = 0.5
+specular_ior = 1.5
+base_color = [0.8, 0.1, 0.1]
+
+[s_spec_ior]
+specular_ior = 1.5
+base_color = [0.8, 0.1, 0.1]
+
+[s_trans_thinwall]
+transmission_weight = 1.0
+transmission_color = [0.2, 1.0, 0.2]
+specular_ior = 1.5
+geometry_thin_walled = true
+
+[s_trans_volume]
+transmission_weight = 1.0
+transmission_color = [0.2, 0.4, 1.0]
+transmission_depth = 1.0
+specular_ior = 1.5
+
+[s_trans_saturated]
+transmission_weight = 1.0
+transmission_color = [0.498, 1.0, 0.05]
+specular_ior = 1.1
+geometry_thin_walled = true
+
+[s_subsurface]
+subsurface_weight = 1.0
+subsurface_color = [1.0, 0.8, 0.6]
+subsurface_radius = 1.0
+base_color = [1.0, 0.8, 0.6]
+
+[s_coat]
+coat_weight = 1.0
+coat_roughness = 0.1
+coat_ior = 1.5
+base_color = [0.5, 0.1, 0.1]
+
+[s_fuzz]
+fuzz_weight = 1.0
+fuzz_color = [0.8, 0.8, 0.8]
+fuzz_roughness = 0.5
+base_color = [0.5, 0.1, 0.1]
+
+[s_thinfilm]
+base_metalness = 1.0
+base_color = [1.0, 0.766, 0.336]
+thin_film_weight = 1.0
+thin_film_thickness = 0.5
+thin_film_ior = 1.5
+specular_roughness = 0.1
+
+[s_emission]
+emission_color = [1.0, 0.8, 0.2]
+emission_luminance = 5.0
+base_color = [0.1, 0.1, 0.1]
+
+[s_thinwall_sss]
+geometry_thin_walled = true
+subsurface_weight = 1.0
+subsurface_color = [0.8, 0.2, 0.2]
+base_color = [0.8, 0.2, 0.2]
+
+[s_aniso]
+base_metalness = 1.0
+base_color = [0.9, 0.9, 0.9]
+specular_roughness = 0.3
+specular_roughness_anisotropy = 0.9
+
+[s_opacity]
+geometry_opacity = 0.5
+base_color = [0.8, 0.2, 0.2]
+
+[c_green_bottle]
+transmission_weight = 1.0
+transmission_color = [0.498, 1.0, 0.05]
+specular_ior = 1.1
+geometry_thin_walled = true
+coat_weight = 1.0
+coat_ior = 1.7
+coat_roughness = 0.33
+coat_color = [0.468, 1.0, 0.468]
+
+[c_metal_aniso_rough]
+base_metalness = 1.0
+base_color = [0.9, 0.9, 0.9]
+specular_roughness = 0.4
+specular_roughness_anisotropy = 0.8
+specular_color = [1.0, 0.8, 0.6]
+
+[c_emission_coat_fuzz]
+emission_color = [1.0, 0.6, 0.2]
+emission_luminance = 4.0
+coat_weight = 1.0
+coat_roughness = 0.2
+fuzz_weight = 1.0
+fuzz_roughness = 0.5
+base_color = [0.4, 0.1, 0.1]
+
+[c_sss_coat]
+subsurface_weight = 1.0
+subsurface_color = [1.0, 0.5, 0.4]
+subsurface_radius = 1.5
+coat_weight = 1.0
+coat_roughness = 0.15
+base_color = [1.0, 0.5, 0.4]
+
+[c_trans_coat_fuzz]
+transmission_weight = 1.0
+transmission_color = [0.3, 0.7, 1.0]
+geometry_thin_walled = true
+coat_weight = 1.0
+coat_ior = 1.5
+fuzz_weight = 1.0
+fuzz_roughness = 0.4
+specular_ior = 1.5
+
+[c_thinfilm_metal_rough]
+base_metalness = 1.0
+base_color = [1.0, 0.766, 0.336]
+specular_roughness = 0.35
+thin_film_weight = 1.0
+thin_film_thickness = 0.6
+thin_film_ior = 1.6
+
+[c_spec_trans_coat]
+specular_weight = 1.0
+specular_ior = 1.45
+transmission_weight = 0.8
+transmission_color = [0.4, 0.9, 0.6]
+geometry_thin_walled = true
+coat_weight = 1.0
+coat_roughness = 0.1
+
+[c_diffuse_metal_mix]
+base_metalness = 0.5
+base_color = [0.8, 0.2, 0.2]
+specular_roughness = 0.3
+specular_ior = 1.5
+
