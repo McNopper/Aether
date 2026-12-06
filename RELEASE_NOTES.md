@@ -3,6 +3,80 @@
 Notes of each Aether release, newest first. A short history of all releases is in
 [PLAN.md](PLAN.md#release-history); older details are in `git log`.
 
+## Aether v1.1.0-pre-alpha (2026-12-06) — prerelease
+
+Minor release of the file format and its tools. A material is OpenPBR Surface 1.1.2 exactly — in
+name, type, default and unit — and the Blender exporter writes Blender's OpenPBR node. It is a
+prerelease: the Shader Playground alignment of the renderers is not complete. It is released
+together with Harmonia, Hyperion and Theia v1.1.0-pre-alpha.
+
+### OpenPBR Surface 1.1.2, in name, type, default and unit
+
+- **Units.** `transmission_depth` and `subsurface_radius` are centimetres, `thin_film_thickness`
+  micrometres and `emission_luminance` nits, stored verbatim. A renderer that works in another unit
+  converts when it loads: `kMetresPerOpenPbrLength` and `kNanometresPerOpenPbrThickness` in
+  `src/aether/types/MaterialDesc.hpp`. Three conventions were mixed before: the defaults module
+  wrote metres and nanometres, the MaterialX and USD converters wrote what the document held, and
+  the probe scenes were authored in OpenPBR's units and rendered without their absorption and
+  without their thin film.
+- **Texture keys** are `map_<OpenPBR input>`: `map_geometry_normal` (was `map_normal`),
+  `map_geometry_coat_normal`, `map_geometry_tangent`, `map_geometry_coat_tangent`,
+  `map_specular_roughness` (was `map_roughness`), `map_base_metalness` (was `map_metalness`) and
+  `map_geometry_opacity` (was `map_opacity`), each with its `_colorspace` key. `map_orm` stays as
+  it is. The alias `normalise()` is gone.
+- **Vector inputs.** `geometry_normal`, `geometry_tangent`, `geometry_coat_normal` and
+  `geometry_coat_tangent` are value inputs; the zero vector, their default, is the geometry's own
+  normal and tangent.
+- **`emission_as_light_source` is removed.** It was a renderer hint that had become a material
+  parameter; OpenPBR has no switch that makes emission visible only. Every emitter is a light
+  source.
+- **Unknown keys** are reported on stderr and ignored instead of being dropped silently.
+
+### Tools
+
+- `tools/scene_to_aether/openpbr.py` is the parameter reference as code, the one table every
+  frontend shares; `tests/test_openpbr_table.py` pins it to the converters' defaults and to the
+  keyword tables of the loader.
+- The Blender add-on 1.7.0 requires Blender 5.4 or newer, the first release with the OpenPBR
+  Surface node, and exports the materials whose surface is that node: an unlinked socket as its
+  value, an image as a map, a length as the same physical length. A node graph without an exact
+  equivalent stops the export before a file is written and names its node; nothing is approximated
+  ([tools/README.md](tools/README.md#openpbr-materials)).
+- `usd_to_aether` reads the authored normals of a stage; scenes converted before were rendered with
+  generated normals.
+
+### Release assets
+
+Two converted scenes as release assets, TOML only, to be loaded with the engine. Both carry their
+license and attribution notices and no mesh, texture or environment file.
+
+- `OpenPBRShaderPlayground_Aether_v1.1.0-pre-alpha.zip`: the four views of the OpenPBR Shader
+  Playground (59 TOMLs); 136,975 bytes, SHA-256
+  `2160bca4489677f999d8e59f1d9a889b3e6cac7f04c406ccecf13adfaef5cd82`.
+- `AmazonLumberyardBistro_Aether_v1.1.0-pre-alpha.zip`: the three Bistro scenes in the real-time
+  ray-traced configuration — static and without the analytic lights for rasterization (9 TOMLs);
+  383,583 bytes, SHA-256
+  `5b7b36bb3605e898150e6616505c1b904e47058645d90279a1fedd29400edae9`.
+
+### Verification
+
+- CTest: **205/205**.
+- Converter suites: `scene_to_aether` **26**, the OpenPBR table **118**, glTF **26 + 39**,
+  MaterialX **17** golden conversions and **111** graph checks, USD **55**.
+- In Blender 5.4.0 Alpha: the OpenPBR material script **264** checks; the default, camera, mesh and
+  light scripts pass; all **11** fixture scenes of `test_scenes.py` export and validate.
+- clang-format 22.1.3 and `ruff` report no finding.
+
+### Upgrade notes
+
+- Rename the texture keys listed above in every material library written for v1.0.0.
+- Convert lengths: a value in metres becomes `× 100`, one in nanometres `× 0.001`; a value that was
+  already in OpenPBR's unit stays.
+- Remove `emission_as_light_source`: an emitter that was visible only now lights the scene. To keep
+  a look, lower its `emission_luminance`.
+- A renderer built against Aether v1.0.0 reads a new library wrongly (unknown keys, lengths a
+  hundred times off). Use Harmonia, Hyperion and Theia v1.1.0-pre-alpha with this release.
+
 ## Aether v1.0.0-pre-alpha (2026-11-28) — prerelease
 
 Pre-alpha development snapshot and GitHub backup. Adds ACEScg/`lin_ap1_scene` material, texture,
