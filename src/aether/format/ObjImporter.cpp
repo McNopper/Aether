@@ -152,9 +152,17 @@ struct VertexEqual {
     // (0,1,0), which lit every non-horizontal surface with the wrong hemisphere
     // (vertical walls rendered black under analytic lights). Generate
     // area-weighted geometric normals per position instead.
+    // A degenerate (zero-length) `vn` is no normal either: that corner takes the geometric normal
+    // of its position like a corner without a `vn`, and every other authored normal is kept
+    // (usd_to_aether/geometry.py applies the same rule to USD meshes).
+    const auto hasAuthoredNormal = [&normals](const ObjIndex& oi) {
+        const std::int32_t n = resolveIndex(oi.m_normal, normals.size());
+        return n >= 0 && std::cmp_less(n, normals.size()) &&
+               sm::dot(normals[static_cast<std::size_t>(n)], normals[static_cast<std::size_t>(n)]) > 0.0F;
+    };
     bool anyMissingNormal = false;
     for (const ObjIndex& oi : pending.m_indices) {
-        if (resolveIndex(oi.m_normal, normals.size()) < 0) {
+        if (!hasAuthoredNormal(oi)) {
             anyMissingNormal = true;
             break;
         }
@@ -168,8 +176,9 @@ struct VertexEqual {
             if (p0 < 0 || p1 < 0 || p2 < 0) {
                 continue;
             }
-            const Vec3 fn = sm::cross(positions[static_cast<std::size_t>(p1)] - positions[static_cast<std::size_t>(p0)],
-                                      positions[static_cast<std::size_t>(p2)] - positions[static_cast<std::size_t>(p0)]);
+            const Vec3 fn =
+                sm::cross(positions[static_cast<std::size_t>(p1)] - positions[static_cast<std::size_t>(p0)],
+                          positions[static_cast<std::size_t>(p2)] - positions[static_cast<std::size_t>(p0)]);
             geometricNormals[p0] += fn;
             geometricNormals[p1] += fn;
             geometricNormals[p2] += fn;
@@ -187,7 +196,7 @@ struct VertexEqual {
 
         const Vec3 pos = positions[static_cast<std::size_t>(p)];
         Vec3 nrm = Vec3(0.0F, 1.0F, 0.0F);
-        if (n >= 0 && std::cmp_less(n, normals.size())) {
+        if (hasAuthoredNormal(oi)) {
             nrm = normals[static_cast<std::size_t>(n)];
         } else if (const auto gn = geometricNormals.find(p); gn != geometricNormals.end()) {
             const float len2 = gn->second.x * gn->second.x + gn->second.y * gn->second.y + gn->second.z * gn->second.z;
@@ -248,7 +257,8 @@ std::optional<std::vector<MeshGroup>> ObjImporter::parse(const std::filesystem::
         } else if (kw == "vn") {
             Vec3 n{};
             if (parseVec3(ss, n)) {
-                normals.push_back(sm::normalize(n));
+                // A degenerate `vn` stays the zero vector, so it is recognised as "no normal".
+                normals.push_back(sm::dot(n, n) > 0.0F ? sm::normalize(n) : Vec3{0.0F, 0.0F, 0.0F});
             }
         } else if (kw == "vt") {
             Vec2 uv{};

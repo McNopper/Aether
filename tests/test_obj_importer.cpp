@@ -1,5 +1,7 @@
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <string>
 #include <vector>
@@ -11,6 +13,27 @@ namespace {
 std::filesystem::path assetsDir() {
     return std::filesystem::path{AETHER_ASSETS_DIR};
 }
+
+// An OBJ written for one test and removed again, so a test can pin a parsing rule without a
+// committed asset.
+class TemporaryObj {
+  public:
+    explicit TemporaryObj(const std::string& text) {
+        m_path = std::filesystem::temp_directory_path() / "aether_obj_importer_test.obj";
+        std::ofstream stream{m_path, std::ios::binary | std::ios::trunc};
+        stream << text;
+    }
+    ~TemporaryObj() {
+        std::error_code error;
+        std::filesystem::remove(m_path, error);
+    }
+    TemporaryObj(const TemporaryObj&) = delete;
+    TemporaryObj& operator=(const TemporaryObj&) = delete;
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return m_path; }
+
+  private:
+    std::filesystem::path m_path;
+};
 
 TEST(ObjImporter, ParsesCornellBox) {
     const auto groups = aether::ObjImporter::parse(assetsDir() / "cornell.obj");
@@ -81,6 +104,44 @@ TEST(ObjImporter, SubmeshsWithoutUsemtlCarryNoMaterialName) {
 TEST(ObjImporter, MissingFileReturnsNullopt) {
     const auto groups = aether::ObjImporter::parse(assetsDir() / "no_such_mesh.obj");
     EXPECT_FALSE(groups.has_value());
+}
+
+// A corner without a `vn`, or with a degenerate (zero-length) one, takes the area-weighted
+// geometric normal of its position; every other authored normal is kept. usd_to_aether applies
+// the same rule to USD meshes.
+TEST(ObjImporter, CornerWithoutUsableNormalTakesTheGeometricNormal) {
+    const TemporaryObj obj("o quad\n"
+                           "v 0 0 0\n"
+                           "v 1 0 0\n"
+                           "v 1 1 0\n"
+                           "v 0 1 0\n"
+                           "vn 0 0.6 0.8\n"
+                           "vn 0 0 0\n"
+                           "f 1//1 2//2 3//1\n"
+                           "f 1//1 3//1 4//1\n");
+    const auto groups = aether::ObjImporter::parse(obj.path());
+    ASSERT_TRUE(groups.has_value());
+    ASSERT_EQ(groups->size(), 1U);
+    const auto& vertices = groups->front().mesh.vertices;
+    ASSERT_EQ(vertices.size(), 4U); // one vertex per position: each position keeps one normal
+
+    const auto hasNormal = [](const aether::Vertex& vertex, float x, float y, float z) {
+        return std::abs(vertex.normal.x - x) < 1.0e-5F && std::abs(vertex.normal.y - y) < 1.0e-5F &&
+               std::abs(vertex.normal.z - z) < 1.0e-5F;
+    };
+    // Three positions use the authored `vn 0 0.6 0.8`; the position whose only corner names the
+    // degenerate normal gets the geometric normal (0, 0, 1) of its triangle.
+    int authored = 0;
+    int geometric = 0;
+    for (const auto& vertex : vertices) {
+        if (hasNormal(vertex, 0.0F, 0.6F, 0.8F)) {
+            ++authored;
+        } else if (hasNormal(vertex, 0.0F, 0.0F, 1.0F)) {
+            ++geometric;
+        }
+    }
+    EXPECT_EQ(authored, 3);
+    EXPECT_EQ(geometric, 1);
 }
 
 } // namespace
