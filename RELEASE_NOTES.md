@@ -53,10 +53,11 @@ license and attribution notices and no mesh, texture or environment file.
 - `OpenPBRShaderPlayground_Aether_v1.1.0-pre-alpha.zip`: the four views of the OpenPBR Shader
   Playground (59 TOMLs); 136,975 bytes, SHA-256
   `2160bca4489677f999d8e59f1d9a889b3e6cac7f04c406ccecf13adfaef5cd82`.
-- `AmazonLumberyardBistro_Aether_v1.1.0-pre-alpha.zip`: the three Bistro scenes in the real-time
-  ray-traced configuration — static and without the analytic lights for rasterization (9 TOMLs);
-  383,583 bytes, SHA-256
-  `5b7b36bb3605e898150e6616505c1b904e47058645d90279a1fedd29400edae9`.
+- `AmazonLumberyardBistro_Aether_v1.1.0-pre-alpha.zip`: the Bistro exterior and wine cellar in the
+  real-time ray-traced configuration — static and without the analytic light for rasterization
+  (6 TOMLs); 272,508 bytes, SHA-256
+  `133ee4c29623b9abeaf2d2db422b68f8251af207f4325204e2ac4a5c0f2b03ad`. The interior is not included: its lighting is too dark to render as authored
+  (its notice in the package has the measurements).
 
 ### Verification
 
