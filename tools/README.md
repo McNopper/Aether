@@ -542,6 +542,10 @@ python -m usd_to_aether input.usda out/scene.scene.toml --camera renderCam_mainC
 - Reads nodes/transforms, visibility, mesh topology, indexed and constant/uniform/vertex/
   face-varying UVs and normals, material bindings and `materialBind` GeomSubsets, perspective
   cameras, punctual/rect lights and dome environments. Subset assignments precede fan triangulation.
+- Authored shading normals come from the mesh's builtin `normals` attribute. A degenerate
+  (zero-length) authored normal is treated like a missing one: that corner takes the area-weighted
+  geometric normal of its position and every other authored normal is kept - the rule `ObjImporter`
+  applies to a corner without a usable `vn`.
 - Converts composed OpenPBR/MaterialX networks to in-memory MaterialX documents and reuses
   `mtlx_to_aether` for graph evaluation, texture baking, UDIM variants and material TOML. USD's
   value-producing attributes resolve direct values, Material interface inputs and broken/valid

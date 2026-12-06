@@ -15,6 +15,7 @@ sys.path.insert(0, str(TOOLS))
 
 from scene_to_aether import ConversionError, Face, Mesh, Node, Scene, write_scene  # noqa: E402
 from usd_to_aether.materials import apply_composed_values, composed_openpbr_values  # noqa: E402
+from usd_to_aether.geometry import read_mesh  # noqa: E402
 from usd_to_aether.scene import UsdImport, import_usd  # noqa: E402
 from usd_to_aether.usd_to_aether import _assign_variants, convert_materials  # noqa: E402
 from mtlx_to_aether import mtlx_to_toml as mtlx  # noqa: E402
@@ -172,7 +173,10 @@ def main() -> int:
         material_doc = tomllib.loads((root / "materials/test.materials.toml").read_text())
         expect(material_doc["test"]["geometry_thin_walled"] is True, "composed thin-walled TOML")
         expect(abs(material_doc["test"]["subsurface_weight"] - 0.2) < 1e-7, "composed SSS weight")
-        expect(abs(material_doc["test"]["subsurface_radius"] - 0.001) < 1e-9, "composed radius metres")
+        # The composed value arrives as float32 (0.1 is 0.10000000149011612), hence the 1e-7 that the
+        # neighbouring float32 expectations use as well.
+        expect(abs(material_doc["test"]["subsurface_radius"] - 0.1) < 1e-7,
+               f"composed radius: OpenPBR centimetres, stored verbatim: {material_doc['test']['subsurface_radius']!r}")
         expect(material_doc["test"]["specular_ior"] == 1.5, "composed interface IOR")
         expect(all(abs(a - b) < 1e-7 for a, b in zip(material_doc["test"]["base_color"], (0.2, 0.4, 0.6))),
                f"Material interface to constant graph: {material_doc['test'].get('base_color')}")
@@ -322,7 +326,29 @@ def main() -> int:
             expect("focus" in str(error), "unsupported shaping focus is named")
         else:
             raise AssertionError("unsupported light-shaping focus was ignored")
-    print("usd_to_aether: 52 checks passed")
+
+    # A degenerate (zero-length) authored normal is replaced per corner, the way Aether's
+    # ObjImporter treats a corner without a `vn`; every other authored normal is kept as authored.
+    stage = Usd.Stage.CreateInMemory()
+    mesh = UsdGeom.Mesh.Define(stage, "/World/degenerate")
+    mesh.GetPointsAttr().Set([Gf.Vec3f(0.0, 0.0, 0.0), Gf.Vec3f(1.0, 0.0, 0.0),
+                              Gf.Vec3f(1.0, 1.0, 0.0), Gf.Vec3f(0.0, 1.0, 0.0)])
+    mesh.GetFaceVertexCountsAttr().Set([4])
+    mesh.GetFaceVertexIndicesAttr().Set([0, 1, 2, 3])
+    mesh.GetSubdivisionSchemeAttr().Set(UsdGeom.Tokens.none)  # USD's fallback scheme is catmullClark
+    mesh.GetNormalsAttr().Set([Gf.Vec3f(0.0, 0.6, 0.8), Gf.Vec3f(0.0, 0.0, 0.0),
+                               Gf.Vec3f(0.0, 0.6, 0.8), Gf.Vec3f(0.0, 0.6, 0.8)])
+    mesh.SetNormalsInterpolation(UsdGeom.Tokens.vertex)
+    converted, _, _ = read_mesh(mesh, name="degenerate")
+    authored = (0.0, 0.6, 0.8)  # Gf.Vec3f stores float32, hence the tolerance
+    same = lambda a, b: all(abs(x - y) < 1e-6 for x, y in zip(a, b))  # noqa: E731 - local helper
+    expect(same(converted.normals[0], authored) and same(converted.normals[2], authored) and same(converted.normals[3], authored),
+           f"authored normals survive a degenerate one elsewhere in the mesh: {converted.normals}")
+    expect(len(converted.normals) == 5 and same(converted.normals[4], (0.0, 0.0, 1.0)),
+           f"the degenerate corner takes the geometric normal of its position: {converted.normals[4:]}")
+    expect(tuple(converted.faces[0].normals) == (0, 4, 2, 3),
+           f"only the degenerate corner is re-addressed: {converted.faces[0].normals}")
+    print("usd_to_aether: 55 checks passed")
     return 0
 
 
