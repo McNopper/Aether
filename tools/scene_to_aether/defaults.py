@@ -1,4 +1,9 @@
-"""Canonical OpenPBR 1.1.2 defaults and binding policy shared by all frontends."""
+"""Canonical OpenPBR Surface 1.1.2 defaults and binding policy shared by all frontends.
+
+Every value is the specification's default in the specification's unit. OpenPBR Surface carries
+lengths in centimetres and the thin-film thickness in micrometres (OpenPBR Surface 1.1.2,
+Parameter reference); Aether stores every parameter exactly so and never rescales one.
+"""
 
 from __future__ import annotations
 
@@ -22,14 +27,14 @@ DEFAULT_VALUES = {
     "specular_ior": 1.5,
     "transmission_weight": 0.0,
     "transmission_color": [1.0, 1.0, 1.0],
-    "transmission_depth": 0.0,
+    "transmission_depth": 0.0,  # OpenPBR default: 0 (cm)
     "transmission_scatter": [0.0, 0.0, 0.0],
     "transmission_scatter_anisotropy": 0.0,
     "transmission_dispersion_scale": 0.0,
     "transmission_dispersion_abbe_number": 20.0,
     "subsurface_weight": 0.0,
     "subsurface_color": [0.8, 0.8, 0.8],
-    "subsurface_radius": 0.01,  # OpenPBR's 1 cm default, in Aether metres.
+    "subsurface_radius": 1.0,  # OpenPBR default: 1 (cm)
     "subsurface_radius_scale": [1.0, 0.5, 0.25],
     "subsurface_scatter_anisotropy": 0.0,
     "fuzz_weight": 0.0,
@@ -42,7 +47,7 @@ DEFAULT_VALUES = {
     "coat_ior": 1.6,
     "coat_darkening": 1.0,
     "thin_film_weight": 0.0,
-    "thin_film_thickness": 500.0,  # OpenPBR's 0.5 um default, in Aether nanometres.
+    "thin_film_thickness": 0.5,  # OpenPBR default: 0.5 (um)
     "thin_film_ior": 1.4,
     "emission_luminance": 0.0,
     "emission_color": [1.0, 1.0, 1.0],

@@ -48,6 +48,14 @@ The material model is **OpenPBR Surface** (Academy Software Foundation), tagged
 implementation is MaterialX. A new parameter follows OpenPBR and MaterialX, never a
 renderer-specific convention.
 
+**100 % OpenPBR Surface 1.1.2, in name, type, default and unit.** The parameter reference of the
+specification is the contract (`transmission_depth`, `subsurface_radius`: centimetres;
+`thin_film_thickness`: micrometres; `emission_luminance`: nits). Aether stores every value verbatim
+and has no material key that OpenPBR does not define - a renderer hint does not become a material
+parameter. A renderer that works in another unit converts when it loads the material, exactly as it
+converts colour spaces. Changing a unit, a default or a name in Aether to match another renderer is
+a defect, not an alignment.
+
 A scene section `[haze]` describes a medium between the camera and the scene: `density`, the
 extinction per metre at height zero, and `height`, the height at which it has fallen to 1/e.
 Aether validates the two keys together (one without the other, a negative density or a height

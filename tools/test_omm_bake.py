@@ -8,7 +8,7 @@ Exercises PNG encode/decode, the space-filling-curve index, LSB-first hex
 packing, special-index collapse, a full synthetic bake (with an invariant
 popcount assertion that is independent of the SFC mapping), the ``.omm``
 parse round-trip, the scene ``--write`` injection, and the failure modes
-(missing ``map_opacity``, bad hex length, unknown group). Exit code 0 = pass.
+(missing ``map_geometry_opacity``, bad hex length, unknown group). Exit code 0 = pass.
 """
 
 from __future__ import annotations
@@ -314,7 +314,7 @@ material = "Hero"
 
 
 def check_explicit_rejects_no_opacity(tmp: Path) -> list[str]:
-    """Explicit mode errors when the material has no map_opacity."""
+    """Explicit mode errors when the material has no map_geometry_opacity."""
     errors: list[str] = []
     obj_path = _write(tmp, "t.obj", ONE_TRI_OBJ)
     lib = _write(tmp, "m.toml", 'model = "openpbr"\n[Plain]\nbase_color = [0.5, 0.5, 0.5]\n')
@@ -326,7 +326,7 @@ def check_explicit_rejects_no_opacity(tmp: Path) -> list[str]:
     ]
     rc = omm.main(argv)
     if rc == 0:
-        errors.append("explicit bake should fail without map_opacity")
+        errors.append("explicit bake should fail without map_geometry_opacity")
     return errors
 
 

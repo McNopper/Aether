@@ -26,7 +26,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 100.0
+thin_film_thickness = 0.1
 thin_film_ior = 2.00
 
 [Anodized_170nm]
@@ -34,7 +34,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 170.0
+thin_film_thickness = 0.17
 thin_film_ior = 2.00
 
 [Anodized_240nm]
@@ -42,7 +42,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 240.0
+thin_film_thickness = 0.24
 thin_film_ior = 2.00
 
 [Anodized_310nm]
@@ -50,7 +50,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 310.0
+thin_film_thickness = 0.31
 thin_film_ior = 2.00
 
 [Anodized_380nm]
@@ -58,7 +58,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 380.0
+thin_film_thickness = 0.38
 thin_film_ior = 2.00
 
 [Anodized_450nm]
@@ -66,7 +66,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 450.0
+thin_film_thickness = 0.45
 thin_film_ior = 2.00
 
 [Anodized_520nm]
@@ -74,7 +74,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 520.0
+thin_film_thickness = 0.52
 thin_film_ior = 2.00
 
 [Anodized_590nm]
@@ -82,7 +82,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 590.0
+thin_film_thickness = 0.59
 thin_film_ior = 2.00
 
 [Anodized_660nm]
@@ -90,7 +90,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 660.0
+thin_film_thickness = 0.66
 thin_film_ior = 2.00
 
 [Anodized_730nm]
@@ -98,7 +98,7 @@ base_color = [0.55, 0.56, 0.58]
 base_metalness = 1.0
 specular_roughness = 0.05
 thin_film_weight = 1.0
-thin_film_thickness = 730.0
+thin_film_thickness = 0.73
 thin_film_ior = 2.00
 
 # -- Row 2: named real-world iridescent materials (opaque bases) ---------------------
@@ -109,7 +109,7 @@ base_color = [0.02, 0.02, 0.02]
 base_metalness = 0.0
 specular_roughness = 0.06
 thin_film_weight = 1.0
-thin_film_thickness = 320.0
+thin_film_thickness = 0.32
 thin_film_ior = 1.46
 
 # Peacock feather -- structural colour over a dark green keratin base.
@@ -118,7 +118,7 @@ base_color = [0.01, 0.05, 0.03]
 base_metalness = 0.0
 specular_roughness = 0.18
 thin_film_weight = 1.0
-thin_film_thickness = 280.0
+thin_film_thickness = 0.28
 thin_film_ior = 1.55
 
 # Abalone shell -- multi-layer aragonite over a pale nacre base.
@@ -127,7 +127,7 @@ base_color = [0.45, 0.42, 0.40]
 base_metalness = 0.0
 specular_roughness = 0.12
 thin_film_weight = 1.0
-thin_film_thickness = 500.0
+thin_film_thickness = 0.5
 thin_film_ior = 1.68
 
 # Jewel beetle elytra -- cuticle nanostructure over a metallic green base.
@@ -136,7 +136,7 @@ base_color = [0.05, 0.20, 0.04]
 base_metalness = 1.0
 specular_roughness = 0.10
 thin_film_weight = 1.0
-thin_film_thickness = 360.0
+thin_film_thickness = 0.36
 thin_film_ior = 1.70
 
 # Bismuth crystal -- oxide film over a pinkish metal base; vivid stair-step iridescence.
@@ -145,5 +145,5 @@ base_color = [0.60, 0.55, 0.52]
 base_metalness = 1.0
 specular_roughness = 0.08
 thin_film_weight = 1.0
-thin_film_thickness = 430.0
+thin_film_thickness = 0.43
 thin_film_ior = 2.00

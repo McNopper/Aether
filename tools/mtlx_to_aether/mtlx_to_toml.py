@@ -70,22 +70,22 @@ NON_OPENPBR_SURFACES = {
 # MaterialX OpenPBR input name -> (Aether map_* key, default color space).
 SUPPORTED_TEXTURE_SLOTS = {
     "base_color": ("map_base_color", "srgb_rec709_scene"),
-    "specular_roughness": ("map_roughness", "data"),
-    "roughness": ("map_roughness", "data"),
-    "base_metalness": ("map_metalness", "data"),
-    "metalness": ("map_metalness", "data"),
-    "geometry_normal": ("map_normal", "data"),
-    "normal": ("map_normal", "data"),
-    "geometry_coat_normal": ("map_coat_normal", "data"),
-    "coat_normal": ("map_coat_normal", "data"),
-    "geometry_tangent": ("map_tangent", "data"),
-    "tangent": ("map_tangent", "data"),
-    "geometry_coat_tangent": ("map_coat_tangent", "data"),
-    "coat_tangent": ("map_coat_tangent", "data"),
+    "specular_roughness": ("map_specular_roughness", "data"),
+    "roughness": ("map_specular_roughness", "data"),
+    "base_metalness": ("map_base_metalness", "data"),
+    "metalness": ("map_base_metalness", "data"),
+    "geometry_normal": ("map_geometry_normal", "data"),
+    "normal": ("map_geometry_normal", "data"),
+    "geometry_coat_normal": ("map_geometry_coat_normal", "data"),
+    "coat_normal": ("map_geometry_coat_normal", "data"),
+    "geometry_tangent": ("map_geometry_tangent", "data"),
+    "tangent": ("map_geometry_tangent", "data"),
+    "geometry_coat_tangent": ("map_geometry_coat_tangent", "data"),
+    "coat_tangent": ("map_geometry_coat_tangent", "data"),
     "emission_color": ("map_emission_color", "srgb_rec709_scene"),
     "orm": ("map_orm", "data"),
     "occlusion_roughness_metalness": ("map_orm", "data"),
-    "geometry_opacity": ("map_opacity", "data"),
+    "geometry_opacity": ("map_geometry_opacity", "data"),
     "coat_weight": ("map_coat_weight", "data"),
     "transmission_weight": ("map_transmission_weight", "data"),
     "subsurface_color": ("map_subsurface_color", "srgb_rec709_scene"),
@@ -102,25 +102,25 @@ SUPPORTED_TEXTURE_SLOTS = {
 #   tangent  plain image only
 #   orm      plain image only (an explicit `orm` input)
 #   roughness / metalness  one baked ORM texture (G, B; R = 1)
-#   opacity  baked into the alpha of `map_opacity`
+#   opacity  baked into the alpha of `map_geometry_opacity`
 AETHER_SLOTS = {
     "base_color": ("map_base_color", "color"),
     "emission_color": ("map_emission_color", "color"),
-    "geometry_normal": ("map_normal", "normal"),
-    "normal": ("map_normal", "normal"),
-    "geometry_coat_normal": ("map_coat_normal", "normal"),
-    "coat_normal": ("map_coat_normal", "normal"),
-    "geometry_tangent": ("map_tangent", "tangent"),
-    "tangent": ("map_tangent", "tangent"),
-    "geometry_coat_tangent": ("map_coat_tangent", "tangent"),
-    "coat_tangent": ("map_coat_tangent", "tangent"),
+    "geometry_normal": ("map_geometry_normal", "normal"),
+    "normal": ("map_geometry_normal", "normal"),
+    "geometry_coat_normal": ("map_geometry_coat_normal", "normal"),
+    "coat_normal": ("map_geometry_coat_normal", "normal"),
+    "geometry_tangent": ("map_geometry_tangent", "tangent"),
+    "tangent": ("map_geometry_tangent", "tangent"),
+    "geometry_coat_tangent": ("map_geometry_coat_tangent", "tangent"),
+    "coat_tangent": ("map_geometry_coat_tangent", "tangent"),
     "orm": ("map_orm", "orm"),
     "occlusion_roughness_metalness": ("map_orm", "orm"),
     "specular_roughness": ("", "roughness"),
     "roughness": ("", "roughness"),
     "base_metalness": ("", "metalness"),
     "metalness": ("", "metalness"),
-    "geometry_opacity": ("map_opacity", "opacity"),
+    "geometry_opacity": ("map_geometry_opacity", "opacity"),
     "coat_weight": ("map_coat_weight", "scalar"),
     "transmission_weight": ("map_transmission_weight", "scalar"),
     "subsurface_color": ("map_subsurface_color", "color"),
@@ -146,23 +146,17 @@ COLOR3_INPUTS = {
     "subsurface_color",
     "subsurface_radius_scale",
 }
-BOOL_INPUTS = {"geometry_thin_walled", "emission_as_light_source"}
+BOOL_INPUTS = {"geometry_thin_walled"}
 
 # OpenPBR Surface 1.1 defaults of the two ORM channels, used when only one of them is textured.
 OPENPBR_DEFAULTS = {"specular_roughness": 0.3, "base_metalness": 0.0}
 
-# MaterialX/OpenPBR length parameters default to centimetres; Aether's renderer-facing material
-# values are metres. Native Aether libraries are not converted, only values entering through here.
-CENTIMETRE_LENGTH_INPUTS = {"transmission_depth", "subsurface_radius"}
-DEFAULT_LENGTH_UNITS = {"cm", "centimeter", "centimeters", "um", "micrometer", "micrometers"}
-
-
-def _parameter_value(input_name: str, value: float) -> float:
-    if input_name in CENTIMETRE_LENGTH_INPUTS:
-        return value * 0.01
-    if input_name == "thin_film_thickness":
-        return value * 1000.0  # OpenPBR micrometres -> Aether nanometres
-    return value
+# OpenPBR Surface carries its parameters verbatim: "Lengths (other than thin_film_thickness) are
+# in centimeters by default" and thin_film_thickness "is always in micrometers" (OpenPBR Surface
+# 1.1.2, Parameter reference). Aether stores every OpenPBR parameter with its OpenPBR unit, so no
+# value is scaled on the way in; a renderer that works in another unit converts when it loads the
+# material. Only OpenPBR's own length units are accepted as an explicit `unit` attribute.
+OPENPBR_LENGTH_UNITS = {"cm", "centimeter", "centimeters", "um", "micrometer", "micrometers"}
 
 
 def _validate_default_units(root) -> None:
@@ -172,10 +166,10 @@ def _validate_default_units(root) -> None:
             if mtlx_graph._strip_ns(inp.tag) != "input":
                 continue
             unit = (inp.get("unit") or "").strip().lower()
-            if unit and unit not in DEFAULT_LENGTH_UNITS:
+            if unit and unit not in OPENPBR_LENGTH_UNITS:
                 raise MaterialXGraphError(
                     f"explicit unit '{inp.get('unit')}' on input '{inp.get('name')}' is unsupported; "
-                    "convert to OpenPBR's default centimetres/micrometres before conversion"
+                    "OpenPBR lengths are centimetres (thin_film_thickness: micrometres) - convert before conversion"
                 )
 
 
@@ -226,7 +220,6 @@ class OpenPBRMaterial:
     thin_film_ior: float | None = None
     emission_color: list[float] | None = None
     emission_luminance: float | None = None
-    emission_as_light_source: bool | None = None
     subsurface_weight: float | None = None
     subsurface_color: list[float] | None = None
     subsurface_radius: float | None = None
@@ -553,7 +546,7 @@ def _fold_constant(
     if input_name in COLOR3_INPUTS:
         setattr(material, input_name, [float(round(v, 9)) for v in channels[:3]])
     else:
-        setattr(material, input_name, float(round(_parameter_value(input_name, channels[0]), 9)))
+        setattr(material, input_name, float(round(float(channels[0]), 9)))
     material.notes.append(
         f"'{input_name}' is driven by a uniform value and folds to {channels}"
     )
@@ -640,7 +633,7 @@ def _bind_surface(
             elif input_name in BOOL_INPUTS:
                 setattr(material, input_name, _parse_bool(value))
             else:
-                setattr(material, input_name, _parameter_value(input_name, _parse_scalar(value)))
+                setattr(material, input_name, _parse_scalar(value))
         except ValueError:
             continue
 
@@ -805,10 +798,11 @@ def _bind_surface(
             entries[entries.index("orm")] = _baked_reference(
                 store, pixels, material, "orm", "orm", color_space
             )
+    # OpenPBR's defaults for an active effect whose length input is omitted: 1 cm and 0.5 um.
     if (material.subsurface_weight or 0.0) > 0.0 and material.subsurface_radius is None:
-        material.subsurface_radius = 0.01  # OpenPBR default 1 cm, in Aether metres
+        material.subsurface_radius = 1.0
     if (material.thin_film_weight or 0.0) > 0.0 and material.thin_film_thickness is None:
-        material.thin_film_thickness = 500.0  # OpenPBR default 0.5 micrometres, in nanometres
+        material.thin_film_thickness = 0.5
     material.textures.extend(
         ref for ref in entries if isinstance(ref, TextureReference)
     )

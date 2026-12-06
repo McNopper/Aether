@@ -178,12 +178,12 @@ for cfg, (ibl, analytic) in LIGHTS.items():
 
 # pure-IBL calibration (no geometry at all) - the alignment baseline scene
 with open(os.path.join(OUT, "probe_env_only.scene.toml"), "w") as f:
-    f.write(f'material_libraries = []\n[render]\nsamples_per_pixel = 4\nmax_depth = 1\nworking_color_space = "lin_rec709_scene"\n')
+    f.write('material_libraries = []\n[render]\nsamples_per_pixel = 4\nmax_depth = 1\nworking_color_space = "lin_rec709_scene"\n')
     f.write(f'environment_map = "{ENV}"\nenvironment_unit_nits = 1.0\n')
     f.write("[camera]\ntranslate = [0.0, 0.0, 0.0]\nrotate_x = 0.0\nrotate_y = 0.0\nvertical_field_of_view = 90.0\nev100 = 0.0\nexposure_compensation_ev = 0.0\nfocus_distance = 10.0\n")
     f.write('[tonemap]\ntonomapper = "aces"\n')
 
 print(f"wrote probe suite into {OUT}:")
 print(f"  probe_sweep.obj, checker.png, {MATLIB}")
-print(f"  probe_calibration__<4 lighting>.scene.toml + probe_env_only.scene.toml")
+print("  probe_calibration__<4 lighting>.scene.toml + probe_env_only.scene.toml")
 print(f"  {len(PERMS)} materials x {len(LIGHTS)} lighting = {len(PERMS) * len(LIGHTS)} probe scenes (linked shader_ball.obj, per-group materials)")

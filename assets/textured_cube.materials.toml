@@ -1,7 +1,7 @@
 # textured_cube.materials.toml — OpenPBR Surface material for the textured cube demo.
 # map_base_color is uploaded to bindless slot 0 and sampled by the path tracer;
 # the scalar base_color below is the fallback tint when no map is bound.
-# Additional map slots are available: map_normal, map_orm, map_emission_color.
+# Additional map slots are available: map_geometry_normal, map_orm, map_emission_color.
 
 model = "openpbr"
 colorspace = "lin_rec709_scene"

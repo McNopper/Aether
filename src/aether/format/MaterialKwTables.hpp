@@ -28,6 +28,7 @@ namespace aether::format {
 using TextureSlot = TextureRef MaterialDesc::*;
 using ScalarSetter = void (*)(MaterialDesc&, float);
 using ColorSetter = void (*)(MaterialDesc&, const Vec3&);
+using VectorSetter = void (*)(MaterialDesc&, const Vec3&);
 using BoolSetter = void (*)(MaterialDesc&, const toml::node&);
 
 /// Texture-slot target of a `map_X_colorspace` key: the slot whose colorSpace
@@ -84,23 +85,25 @@ template <typename T, std::size_t N> struct KwTable {
 // not public API.
 
 /// Texture map paths (string values): `map_X` → the texture-slot field. Keys
-/// use the **verbatim OpenPBR field name** (no translation, no abbreviation);
-/// only the `geometry_*` normal/tangent *vector* inputs are realised as the
-/// renderer's texture-map slots (normalise() in MaterialLibrary.cpp maps them
-/// to `map_*` keys). Foreign-format names (UsdPreviewSurface / MaterialX /
+/// A texture attaches to an OpenPBR input: the key is `map_` followed by the
+/// **verbatim OpenPBR input name** (`map_base_color`, `map_geometry_normal`,
+/// ...). The one key that is not an input's name is `map_orm`, the packed
+/// texture for `specular_roughness` (G) and `base_metalness` (B). A bound
+/// texture replaces the input's value. Foreign-format names (UsdPreviewSurface /
+/// MaterialX /
 /// Wavefront MTL) are intentionally NOT accepted — files are authored in
 /// OpenPBR.
 inline constexpr KwTable<TextureSlot, 18> texturePathSetters{{
     {"map_base_color", &MaterialDesc::map_base_color},
-    {"map_normal", &MaterialDesc::map_normal},
+    {"map_geometry_normal", &MaterialDesc::map_geometry_normal},
     {"map_orm", &MaterialDesc::map_orm},
-    {"map_roughness", &MaterialDesc::map_roughness},
-    {"map_metalness", &MaterialDesc::map_metalness},
+    {"map_specular_roughness", &MaterialDesc::map_specular_roughness},
+    {"map_base_metalness", &MaterialDesc::map_base_metalness},
     {"map_emission_color", &MaterialDesc::map_emission_color},
-    {"map_coat_normal", &MaterialDesc::map_coat_normal},
-    {"map_tangent", &MaterialDesc::map_tangent},
-    {"map_coat_tangent", &MaterialDesc::map_coat_tangent},
-    {"map_opacity", &MaterialDesc::map_opacity},
+    {"map_geometry_coat_normal", &MaterialDesc::map_geometry_coat_normal},
+    {"map_geometry_tangent", &MaterialDesc::map_geometry_tangent},
+    {"map_geometry_coat_tangent", &MaterialDesc::map_geometry_coat_tangent},
+    {"map_geometry_opacity", &MaterialDesc::map_geometry_opacity},
     {"map_coat_weight", &MaterialDesc::map_coat_weight},
     {"map_transmission_weight", &MaterialDesc::map_transmission_weight},
     {"map_subsurface_color", &MaterialDesc::map_subsurface_color},
@@ -117,15 +120,15 @@ inline constexpr KwTable<TextureSlot, 18> texturePathSetters{{
 /// would render wrong colors.
 inline constexpr KwTable<ColorSpaceSetter, 18> colorspaceSetters{{
     {"map_base_color_colorspace", {&MaterialDesc::map_base_color, "map_base_color"}},
-    {"map_normal_colorspace", {&MaterialDesc::map_normal, "map_normal"}},
+    {"map_geometry_normal_colorspace", {&MaterialDesc::map_geometry_normal, "map_geometry_normal"}},
     {"map_orm_colorspace", {&MaterialDesc::map_orm, "map_orm"}},
-    {"map_roughness_colorspace", {&MaterialDesc::map_roughness, "map_roughness"}},
-    {"map_metalness_colorspace", {&MaterialDesc::map_metalness, "map_metalness"}},
+    {"map_specular_roughness_colorspace", {&MaterialDesc::map_specular_roughness, "map_specular_roughness"}},
+    {"map_base_metalness_colorspace", {&MaterialDesc::map_base_metalness, "map_base_metalness"}},
     {"map_emission_color_colorspace", {&MaterialDesc::map_emission_color, "map_emission_color"}},
-    {"map_coat_normal_colorspace", {&MaterialDesc::map_coat_normal, "map_coat_normal"}},
-    {"map_tangent_colorspace", {&MaterialDesc::map_tangent, "map_tangent"}},
-    {"map_coat_tangent_colorspace", {&MaterialDesc::map_coat_tangent, "map_coat_tangent"}},
-    {"map_opacity_colorspace", {&MaterialDesc::map_opacity, "map_opacity"}},
+    {"map_geometry_coat_normal_colorspace", {&MaterialDesc::map_geometry_coat_normal, "map_geometry_coat_normal"}},
+    {"map_geometry_tangent_colorspace", {&MaterialDesc::map_geometry_tangent, "map_geometry_tangent"}},
+    {"map_geometry_coat_tangent_colorspace", {&MaterialDesc::map_geometry_coat_tangent, "map_geometry_coat_tangent"}},
+    {"map_geometry_opacity_colorspace", {&MaterialDesc::map_geometry_opacity, "map_geometry_opacity"}},
     {"map_coat_weight_colorspace", {&MaterialDesc::map_coat_weight, "map_coat_weight"}},
     {"map_transmission_weight_colorspace", {&MaterialDesc::map_transmission_weight, "map_transmission_weight"}},
     {"map_subsurface_color_colorspace", {&MaterialDesc::map_subsurface_color, "map_subsurface_color"}},
@@ -152,8 +155,17 @@ inline constexpr KwTable<ColorSetter, 9> colorSetters{{
     {"subsurface_radius_scale", [](MaterialDesc& d, const Vec3& v) { d.subsurface_radius_scale = v; }},
 }};
 
-/// Boolean keywords (bool, or a numeric 0/1 — see applyKw).
-inline constexpr KwTable<BoolSetter, 2> boolSetters{{
+/// Vector keywords (3-element arrays): the OpenPBR vector3 inputs. The zero vector is OpenPBR's
+/// default, the unperturbed normal / tangent of the geometry.
+inline constexpr KwTable<VectorSetter, 4> vectorSetters{{
+    {"geometry_normal", [](MaterialDesc& d, const Vec3& v) { d.geometry_normal = v; }},
+    {"geometry_tangent", [](MaterialDesc& d, const Vec3& v) { d.geometry_tangent = v; }},
+    {"geometry_coat_normal", [](MaterialDesc& d, const Vec3& v) { d.geometry_coat_normal = v; }},
+    {"geometry_coat_tangent", [](MaterialDesc& d, const Vec3& v) { d.geometry_coat_tangent = v; }},
+}};
+
+/// Boolean keyword (bool, or a numeric 0/1 — see applyKw).
+inline constexpr KwTable<BoolSetter, 1> boolSetters{{
     {"geometry_thin_walled",
      [](MaterialDesc& d, const toml::node& v) {
          if (const auto b = v.value<bool>()) {
@@ -162,17 +174,11 @@ inline constexpr KwTable<BoolSetter, 2> boolSetters{{
              d.geometry_thin_walled = (*f != 0.0F);
          }
      }},
-    {"emission_as_light_source",
-     [](MaterialDesc& d, const toml::node& v) {
-         if (const auto b = v.value<bool>()) {
-             d.emission_as_light_source = *b;
-         } else if (const auto f = asFloat(v)) {
-             d.emission_as_light_source = (*f != 0.0F);
-         }
-     }},
 }};
 
-/// Scalar keywords (floats; per-field clamping lives in the setters).
+/// Scalar keywords (floats; per-field clamping lives in the setters). The three lengths are stored
+/// verbatim in OpenPBR's unit: subsurface_radius and transmission_depth in centimetres,
+/// thin_film_thickness in micrometres.
 inline constexpr KwTable<ScalarSetter, 27> scalarSetters{{
     {"base_weight", [](MaterialDesc& d, float f) { d.base_weight = sm::saturate(f); }},
     {"base_metalness", [](MaterialDesc& d, float f) { d.base_metalness = f; }},

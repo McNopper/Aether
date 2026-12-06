@@ -341,7 +341,7 @@ def test_normalmap_keeps_raw_channels(ws: Workspace) -> None:
         [connected("geometry_normal", "vector3", "M")],
     )
     material = ws.material("normal.mtlx")
-    normal = ws.derived(material, "map_normal")
+    normal = ws.derived(material, "map_geometry_normal")
     check(
         normal[0][0].tolist() == [200, 155, 240],
         f"the baked normal map is (r, 1-g, b) of the source: {normal[0][0].tolist()}",
@@ -359,7 +359,7 @@ def test_normalmap_scale(ws: Workspace) -> None:
         normal_chain("n.png", scale=0.5),
         [connected("geometry_normal", "vector3", "M")],
     )
-    normal = ws.derived(ws.material("normal_scale.mtlx"), "map_normal")
+    normal = ws.derived(ws.material("normal_scale.mtlx"), "map_geometry_normal")
     # MaterialX: (2*in - 1) * scale on x and y; Aether decodes 2*tex - 1: tex = in*scale + (1 - scale)/2.
     expected = [q(200 / 255 * 0.5 + 0.25), q((1 - 100 / 255) * 0.5 + 0.25), 240]
     check(
@@ -432,7 +432,7 @@ def test_colorcorrect_parameters(ws: Workspace) -> None:
             nodes,
             [connected("geometry_opacity", "float", "CC")],
         )
-        opacity = ws.derived(ws.material(f"cc_{parameter}.mtlx"), "map_opacity")
+        opacity = ws.derived(ws.material(f"cc_{parameter}.mtlx"), "map_geometry_opacity")
         got = int(opacity[0][0][3])
         check(
             got == expected,
@@ -485,12 +485,12 @@ def test_color_to_float_is_luminance(ws: Workspace) -> None:
         [connected("geometry_opacity", "float", "A")],
     )
     material = ws.material("opacity.mtlx")
-    opacity = ws.derived(material, "map_opacity")
+    opacity = ws.derived(material, "map_geometry_opacity")
     r, g, b = (c / 255 for c in RGB[0][0])
     expected = q(0.2126 * r + 0.7152 * g + 0.0722 * b)
     check(
         opacity.shape == (2, 2, 4),
-        f"Aether reads the alpha of map_opacity: shape {opacity.shape}",
+        f"Aether reads the alpha of map_geometry_opacity: shape {opacity.shape}",
     )
     check(
         [int(v) for v in opacity[0][0]] == [expected] * 4,
@@ -526,10 +526,10 @@ def test_orm_composition(ws: Workspace) -> None:
     check(
         all(
             conv.SUPPORTED_TEXTURE_SLOTS[t.input_name][0]
-            not in {"map_roughness", "map_metalness"}
+            not in {"map_specular_roughness", "map_base_metalness"}
             for t in material.textures
         ),
-        "baking emits no separate map_roughness / map_metalness",
+        "baking emits no separate map_specular_roughness / map_base_metalness",
     )
     ws.document(
         "orm2.mtlx",
@@ -699,7 +699,7 @@ def test_heighttonormal(ws: Workspace) -> None:
             image("B", "float", "h.png") + height_node + chain,
             [connected("geometry_normal", "vector3", "M")],
         )
-        normal = ws.derived(ws.material("height.mtlx"), "map_normal")
+        normal = ws.derived(ws.material("height.mtlx"), "map_geometry_normal")
         h = [v / 255 for v in heights]
         row = []
         for column in range(4):
@@ -817,8 +817,15 @@ def test_duplicate_inputs(ws: Workspace) -> None:
     )
 
 
-def test_length_inputs_convert_cm_to_m(ws: Workspace) -> None:
-    """OpenPBR/MaterialX default centimetres become Aether metres only at this boundary."""
+def test_length_inputs_pass_through_verbatim(ws: Workspace) -> None:
+    """OpenPBR lengths stay in OpenPBR units: centimetres, micrometres for the thin film.
+
+    The specification's Parameter reference fixes these units ("Lengths (other than
+    thin_film_thickness) are in centimeters by default ... thin_film_thickness ... is always in
+    micrometers"). Aether stores an OpenPBR parameter verbatim, so nothing is scaled here; a
+    renderer that works in metres converts when it loads the material. This converter used to
+    scale these values to metres and nanometres, which moved the format's units away from OpenPBR's.
+    """
     ws.document(
         "lengths.mtlx",
         "",
@@ -829,17 +836,17 @@ def test_length_inputs_convert_cm_to_m(ws: Workspace) -> None:
         ],
     )
     material = ws.material("lengths.mtlx")
-    check(abs(material.transmission_depth - 0.0025) < 1.0e-9,
-          f"0.25 cm must become 0.0025 m: {material.transmission_depth}")
-    check(abs(material.subsurface_radius - 0.0049686) < 1.0e-9,
-          f"subsurface MFP must use the same unit conversion: {material.subsurface_radius}")
-    check(material.thin_film_thickness == 420.0,
-          f"0.42 micrometres must become 420 nm: {material.thin_film_thickness}")
+    check(material.transmission_depth == 0.25,
+          f"0.25 cm is stored as 0.25: {material.transmission_depth}")
+    check(abs(material.subsurface_radius - 0.49686) < 1.0e-9,
+          f"the mean free path keeps OpenPBR's centimetres: {material.subsurface_radius}")
+    check(material.thin_film_thickness == 0.42,
+          f"0.42 micrometres is stored as 0.42: {material.thin_film_thickness}")
 
     ws.document("default_sss.mtlx", "", [literal("subsurface_weight", "float", "1")])
     default_sss = ws.material("default_sss.mtlx")
-    check(default_sss.subsurface_radius == 0.01,
-          f"an omitted OpenPBR radius still defaults to 1 cm: {default_sss.subsurface_radius}")
+    check(default_sss.subsurface_radius == 1.0,
+          f"an omitted OpenPBR radius defaults to the specification's 1 (cm): {default_sss.subsurface_radius}")
 
     metres_path = ws.document("metres.mtlx", "", [literal("transmission_depth", "float", "2")])
     metres_path.write_text(metres_path.read_text(encoding="utf-8").replace(
@@ -940,7 +947,7 @@ def test_symbolic_mode_and_bake_requirement(ws: Workspace) -> None:
         for t in library.materials[0].textures
     ]
     check(
-        keys == ["map_base_color", "map_roughness"],
+        keys == ["map_base_color", "map_specular_roughness"],
         f"symbolic mode keeps the legacy direct maps: {keys}",
     )
     ws.document(
@@ -1353,7 +1360,7 @@ TESTS = [
     test_heighttonormal,
     test_direct_reference_and_st1,
     test_duplicate_inputs,
-    test_length_inputs_convert_cm_to_m,
+    test_length_inputs_pass_through_verbatim,
     test_unsupported_node_is_reported_not_dropped,
     test_scalar_map_is_referenced,
     test_data_color_graph_is_baked_without_srgb,

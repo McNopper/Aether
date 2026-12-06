@@ -85,7 +85,7 @@ struct MeshDesc {
     /// Per-group opacity-micromap references: OBJ group name → `.micromap.toml`
     /// path (relative to the scene dir). A BLAS is built once per group, so the
     /// baked OMM (itself the product of the group's UVs × a material's
-    /// `map_opacity`) attaches at mesh scope, not per instance. Groups without an
+    /// `map_geometry_opacity`) attaches at mesh scope, not per instance. Groups without an
     /// entry have no OMM (treated fully opaque by the RT traversal). Consumers
     /// fail fast if a referenced OMM cannot be built (no opaque fallback — a
     /// cutout is not an image-identical absent-branch).

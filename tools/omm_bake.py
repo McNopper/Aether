@@ -14,13 +14,13 @@ The on-disk representation is inspired by glTF ``EXT_mesh_opacity_micromap``
 (bufferView-level binary) but adapted to Aether's TOML + OBJ-companion
 conventions: TOML describes structure, a text sidecar holds the per-triangle
 records, and a PNG opacity texture (referenced by the **material** via
-``map_opacity``) supplies the per-texel opacity. The micromap is therefore the
-bake product of ``(mesh UVs) x (material map_opacity)`` — the same dependency a
+``map_geometry_opacity``) supplies the per-texel opacity. The micromap is therefore the
+bake product of ``(mesh UVs) x (material map_geometry_opacity)`` — the same dependency a
 textured material already implies (its textures are authored against the mesh's
 UV layout).
 
 **The micromap is an accelerator, never a second definition of the cutout.**
-The cut-out itself is OpenPBR's ``geometry_opacity`` driven by ``map_opacity``,
+The cut-out itself is OpenPBR's ``geometry_opacity`` driven by ``map_geometry_opacity``,
 evaluated per hit by the renderers. The bake therefore samples the texture with
 exactly the renderer's convention (wrap-repeat, **no V flip**, linear filtering)
 and classifies each microtriangle *conservatively over its whole UV footprint*:
@@ -36,12 +36,12 @@ space-filling-curve ordering defined by the Vulkan/glTF reference function
 Standard library only (``zlib`` + ``struct`` + ``tomllib``). Usage:
 
     # scene-driven (recommended): auto-discovers hero groups whose material
-    # declares map_opacity, bakes them, and (with --write) injects the
+    # declares map_geometry_opacity, bakes them, and (with --write) injects the
     # opacity_micromaps reference into the scene's [[mesh]] entry.
     python tools/omm_bake.py --scene assets/shaderball_checker.scene.toml \\
         --mesh shader_ball --write
 
-    # explicit: bake given groups from a named material's map_opacity
+    # explicit: bake given groups from a named material's map_geometry_opacity
     python tools/omm_bake.py assets/shader_ball.obj \\
         --material-lib assets/shaderball_checker.materials.toml \\
         --material CheckerBall --groups BallSurface,BaseFoot
@@ -563,7 +563,7 @@ def _state_from_range(lo: float, hi: float, fmt: int) -> int:
     * anything else (including a partially-transparent alpha such as 0.4, and every
       microtriangle straddling a cut-out edge) → ``STATE_UNKNOWN_OPAQUE``, which
       hands the decision back to the shader — the identical per-hit
-      ``geometry_opacity * map_opacity`` test the unaccelerated mesh runs.
+      ``geometry_opacity * map_geometry_opacity`` test the unaccelerated mesh runs.
 
     The two-state format cannot express "ask the shader": its OPAQUE would commit
     a microtriangle the gate may still pass through. A two-state bake is therefore
@@ -709,8 +709,8 @@ def _load_material_library(path: Path) -> dict[str, dict]:
 
 def _material_opacity(mat: dict, lib_dir: Path) -> tuple[str | None, float]:
     """Return ``(texture_path_or_None, geometry_opacity)`` for a material table.
-    A material with no ``map_opacity`` returns ``None`` — the filter signal."""
-    tex = mat.get("map_opacity")
+    A material with no ``map_geometry_opacity`` returns ``None`` — the filter signal."""
+    tex = mat.get("map_geometry_opacity")
     tex = str((lib_dir / tex).resolve()) if isinstance(tex, str) and tex else None
     return tex, float(mat.get("geometry_opacity", 1.0))
 
@@ -719,7 +719,7 @@ def _material_opacity(mat: dict, lib_dir: Path) -> tuple[str | None, float]:
 class SceneTarget:
     """Resolved scene-driven bake target: the OBJ path, the mesh name, and the
     group -> opacity-input map (only groups whose material declares
-    ``map_opacity`` — the hero-material filter)."""
+    ``map_geometry_opacity`` — the hero-material filter)."""
 
     obj_path: Path
     mesh_name: str
@@ -737,7 +737,7 @@ def resolve_scene(
 ) -> SceneTarget:
     """Read the scene + its first material library, find the named mesh's OBJ
     path and the instance group->material map, then keep only groups whose
-    material declares ``map_opacity`` (optionally further restricted by
+    material declares ``map_geometry_opacity`` (optionally further restricted by
     ``groups_filter``). This is the hero-material filter: neutrals without an
     opacity texture are skipped, so only the hero zones are baked."""
     with open(scene_path, "rb") as f:
@@ -791,7 +791,7 @@ def resolve_scene(
             continue
         tex, scalar = _material_opacity(mat, lib_path.parent)
         if tex is None:
-            continue  # filter: no map_opacity -> not a hero/opacity group
+            continue  # filter: no map_geometry_opacity -> not a hero/opacity group
         group_inputs[grp] = OpacityInput(
             material=mat_name,
             texture_path=Path(tex),
@@ -801,7 +801,7 @@ def resolve_scene(
         )
     if not group_inputs:
         raise ValueError(
-            f"{scene_path.name}: no group of mesh \"{mesh_name}\" has a material with map_opacity"
+            f"{scene_path.name}: no group of mesh \"{mesh_name}\" has a material with map_geometry_opacity"
         )
     return SceneTarget(
         obj_path=obj_path,
@@ -832,7 +832,7 @@ def bake_group(
         uv1 = obj.uvs[u1 - 1] if 0 < u1 <= len(obj.uvs) else (0.0, 0.0)
         uv2 = obj.uvs[u2 - 1] if 0 < u2 <= len(obj.uvs) else (0.0, 0.0)
         if u0 == 0 or u1 == 0 or u2 == 0:
-            # No UVs -> the shader samples map_opacity at (0,0) for the whole
+            # No UVs -> the shader samples map_geometry_opacity at (0,0) for the whole
             # triangle; hand the decision to the shader rather than guess.
             records.append(BakedTriangle(special=SPECIAL_UNK_OPAQUE))
             continue
@@ -919,7 +919,7 @@ def render_micromap_toml(
         return p.name
     lines: list[str] = [
         "# opacity micromap descriptor (Aether omm-text/v1).",
-        "# The baked OMM = (mesh UVs) x (material map_opacity); both sources are",
+        "# The baked OMM = (mesh UVs) x (material map_geometry_opacity); both sources are",
         "# recorded below so 'omm_bake.py --check' can re-bake and detect drift.",
         'format = "omm-text/v1"',
         f'source_obj = "{base(obj_path)}"',
@@ -1158,7 +1158,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description=(
             "Bake a VK_EXT_opacity_micromap from an OBJ + a material's "
-            "map_opacity texture (Aether .omm + .micromap.toml)."
+            "map_geometry_opacity texture (Aether .omm + .micromap.toml)."
         )
     )
     p.add_argument("obj", nargs="?", help="Input .obj file (explicit mode)")
@@ -1234,7 +1234,7 @@ def _run_explicit(args) -> tuple[Path, Path | None, dict[str, OpacityInput], Pat
     tex, scalar = _material_opacity(mat, lib_path.parent)
     if tex is None:
         raise ValueError(
-            f"material \"{args.material}\" has no map_opacity — nothing to bake"
+            f"material \"{args.material}\" has no map_geometry_opacity — nothing to bake"
         )
     groups = [g for g in (args.groups.split(",") if args.groups else []) if g]
     if not groups:

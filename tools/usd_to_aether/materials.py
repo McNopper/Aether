@@ -120,7 +120,8 @@ def _converted_value(name: str, value: Any) -> Any:
     if name in mtlx.BOOL_INPUTS:
         return bool(value)
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return mtlx._parameter_value(name, float(value))
+        # OpenPBR values pass through verbatim, OpenPBR units included.
+        return float(value)
     raise mtlx.MaterialXError(f"{name}: unsupported composed value {value!r}")
 
 

@@ -120,7 +120,8 @@ def main() -> int:
         expect("openpbr_default.materials.toml" in text, "default library reference")
         material = tomllib.loads((root / "openpbr_default.materials.toml").read_text())
         expect(material["openpbr_default"]["base_color"] == [0.8, 0.8, 0.8], "default base color")
-        expect(material["openpbr_default"]["subsurface_radius"] == 0.01, "default radius metres")
+        expect(material["openpbr_default"]["subsurface_radius"] == 1.0, "default radius: OpenPBR's 1 cm, stored verbatim")
+        expect(material["openpbr_default"]["thin_film_thickness"] == 0.5, "default thin film: OpenPBR's 0.5 um, stored verbatim")
         expect("base_metalness" not in material["openpbr_default"] or
                material["openpbr_default"]["base_metalness"] == 0.0, "default metalness")
         cli_output = root / "cli.scene.toml"

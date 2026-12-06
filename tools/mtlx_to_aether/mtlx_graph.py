@@ -1197,7 +1197,7 @@ def encode_orm(roughness, metalness):
 
 
 def encode_opacity(value):
-    """Aether reads the presence weight from the alpha of ``map_opacity``; keep it in every channel."""
+    """Aether reads the presence weight from the alpha of ``map_geometry_opacity``; keep it in every channel."""
     np = _numpy()
     return quantize(np.concatenate([value] * 4, axis=2))[0], "data", 0
 

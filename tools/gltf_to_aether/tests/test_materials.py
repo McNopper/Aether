@@ -89,7 +89,7 @@ def main() -> int:
         expect(metal.values["specular_ior"] == 1.5, "default OpenPBR IOR")
         expect(metal.direct_maps["map_base_color"] == "tex_2.png", "base texture")
         expect(metal.direct_maps["map_orm"] == "tex_1.png", "ORM texture")
-        expect(metal.direct_maps["map_normal"] == "tex_0.png", "normal texture")
+        expect(metal.direct_maps["map_geometry_normal"] == "tex_0.png", "normal texture")
         expect(not metal.requests, "direct metal needs no bakes")
         expect(any(a["feature"] == "occlusionTexture" for a in metal.approximations), "AO approximation recorded")
         library = root / "metal.materials.toml"
@@ -122,7 +122,8 @@ def main() -> int:
         document, source = prepare(root, VOLUME_DIELECTRIC)
         volume = convert_material(document, source, 0, root)
         expect(volume.values["transmission_color"] == [0.9, 0.6, 0.1], "attenuation color")
-        expect(volume.values["transmission_depth"] == 0.2, "attenuation distance")
+        expect(volume.values["transmission_depth"] == 20.0,
+           "attenuation distance: 0.2 glTF metres are 20 OpenPBR centimetres")
         expect(volume.values["base_metalness"] == 0 and volume.values["specular_roughness"] == 0,
                "smooth dielectric")
         expect(any(a["feature"] == "KHR_materials_volume.thicknessTexture" for a in volume.approximations),
@@ -131,7 +132,7 @@ def main() -> int:
         document, source = prepare(root, SPEC_GLOSS_TEXTURED)
         spec = convert_material(document, source, 0, root)
         expect([r.kind for r in spec.requests] == ["spec_gloss_base_and_orm"], "spec-gloss bake request")
-        expect(spec.direct_maps["map_normal"] == "tex_1.png", "spec-gloss normal")
+        expect(spec.direct_maps["map_geometry_normal"] == "tex_1.png", "spec-gloss normal")
         expect(spec.direct_maps["map_emission_color"] == "tex_0.png", "spec-gloss emission")
         expect(any(a["feature"] == "KHR_materials_pbrSpecularGlossiness" for a in spec.approximations),
                "spec-gloss approximation visible")

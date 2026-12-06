@@ -35,15 +35,23 @@ struct TextureRef {
     [[nodiscard]] bool empty() const noexcept { return path.empty(); }
 };
 
-/// Parsed OpenPBR Surface v1.1.2 material — pure CPU data, no GPU types.
+/// OpenPBR Surface stores its lengths in centimetres and the thin-film thickness in micrometres
+/// (OpenPBR Surface 1.1.2, Parameter reference); the distances are world-space. Aether stores them
+/// verbatim. A consumer that works in metres and nanometres converts when it loads a material,
+/// exactly as it converts color spaces.
+inline constexpr float kMetresPerOpenPbrLength = 0.01F;          ///< subsurface_radius, transmission_depth
+inline constexpr float kNanometresPerOpenPbrThickness = 1000.0F; ///< thin_film_thickness
+
+/// Parsed OpenPBR Surface v1.1.2 material - pure CPU data, no GPU types.
+///
+/// Every field is an OpenPBR Surface 1.1.2 input with its OpenPBR name, type, default and unit; the
+/// specification's Parameter reference is the contract, and there is no parameter of another kind.
 ///
 /// Color-valued fields (base_color, specular_color, …) are stored in the space
 /// declared by `inputColorSpace`; non-color data (subsurface_radius_scale,
 /// transmission_scatter) is never color-converted by the consumer.
 ///
-/// Field names are the exact OpenPBR Surface 1.1.2 input names (no abbreviation
-/// or aliasing). Default values follow the OpenPBR Surface 1.1.2 specification,
-/// matching a diffuse-gray material when default-constructed.
+/// A default-constructed MaterialDesc is the OpenPBR default material: a diffuse gray.
 struct MaterialDesc {
     // ── base ───────────────────────────────────────────────────────────────
     Vec3 base_color{0.8F, 0.8F, 0.8F};
@@ -61,8 +69,7 @@ struct MaterialDesc {
     // ── transmission ───────────────────────────────────────────────────────
     float transmission_weight = 0.0F;
     Vec3 transmission_color{1.0F, 1.0F, 1.0F};
-    float transmission_depth = 0.0F; ///< Beer-law depth in metres; 0 = no absorption. MaterialX
-                                     ///< conversion maps OpenPBR's default centimetres to metres
+    float transmission_depth = 0.0F; ///< Beer-law depth in centimetres; 0 = no absorption
     Vec3 transmission_scatter{0.0F, 0.0F, 0.0F};
     float transmission_scatter_anisotropy = 0.0F; ///< HG mean cosine g ∈ [-1,1]
     float transmission_dispersion_scale = 0.0F;   ///< chromatic dispersion strength; 0 = off
@@ -84,25 +91,33 @@ struct MaterialDesc {
 
     // ── thin film ──────────────────────────────────────────────────────────
     float thin_film_weight = 0.0F;
-    float thin_film_thickness = 500.0F; ///< nm; OpenPBR v1.1.2 §thin_film default 0.5 µm ///< nm; 0–2000 typical range
-    float thin_film_ior = 1.4F;         ///< OpenPBR v1.1.2 §thin_film default (1.4)
+    float thin_film_thickness = 0.5F; ///< micrometres; OpenPBR default 0.5 um
+    float thin_film_ior = 1.4F;       ///< OpenPBR v1.1.2 §thin_film default (1.4)
 
     // ── emission ───────────────────────────────────────────────────────────
+    /// Every emitter is a light source, as OpenPBR defines it; how a renderer samples it (next-event
+    /// estimation, a light synthesized from the mesh, BSDF hits) is the renderer's decision and is
+    /// not a material parameter.
     Vec3 emission_color{1.0F, 1.0F, 1.0F};
     float emission_luminance = 0.0F;
-    bool emission_as_light_source = true; ///< false = visible emission only (skip NEE/light synthesis)
 
     // ── subsurface (OpenPBR Surface 1.1.2 names & types) ───────────────────
     float subsurface_weight = 0.0F;
     Vec3 subsurface_color{0.8F, 0.8F, 0.8F};
-    float subsurface_radius = 1.0F;                  ///< scalar mean-free-path length in metres; MaterialX
-                                                     ///< conversion maps OpenPBR's default centimetres to m
+    float subsurface_radius = 1.0F;                  ///< scalar mean free path in centimetres; OpenPBR default 1 cm
     Vec3 subsurface_radius_scale{1.0F, 0.5F, 0.25F}; ///< per-channel RGB MFP multiplier (OpenPBR color3)
     float subsurface_scatter_anisotropy = 0.0F;      ///< HG mean cosine g ∈ [-1,1]
 
     // ── geometry (OpenPBR Surface 1.1.2 names) ─────────────────────────────
     float geometry_opacity = 1.0F;
     bool geometry_thin_walled = false; ///< double-sided infinitesimally-thin shell
+    /// The vector3 inputs, in world space: shading normal and anisotropy tangent of the base and of
+    /// the coat. OpenPBR's default is the unperturbed normal / tangent of the geometry, which is the
+    /// zero vector here. A texture bound to the input (the map_geometry_* slots) replaces the value.
+    Vec3 geometry_normal{0.0F, 0.0F, 0.0F};
+    Vec3 geometry_tangent{0.0F, 0.0F, 0.0F};
+    Vec3 geometry_coat_normal{0.0F, 0.0F, 0.0F};
+    Vec3 geometry_coat_tangent{0.0F, 0.0F, 0.0F};
 
     // ── material model tag ─────────────────────────────────────────────────
     /// Material model this description follows. Only "openpbr" exists today;
@@ -115,25 +130,24 @@ struct MaterialDesc {
     MaterialColorSpace inputColorSpace = MaterialColorSpace::LinRec709;
 
     // ── texture maps (path + source color space) ───────────────────────────
-    // Slot order matches the renderer's bindless layout:
-    //   [0] base_color [1] normal [2] ORM [3] emission
-    //   [4] coat_normal [5] tangent [6] coat_tangent [7] opacity
-    //   [8] coat_weight [9] transmission_weight [10] subsurface_color [11] subsurface_weight
-    //   [12] transmission_color [13] transmission_scatter [14] emission_luminance [15] fuzz_weight
+    // A texture attaches to an OpenPBR input: the key is `map_` followed by the input's OpenPBR
+    // name, and a bound texture replaces the input's value, as a connected image does in MaterialX.
+    // The one key that is not an input's name is map_orm, a packed texture that stands for two
+    // inputs at once: specular_roughness in G and base_metalness in B.
     TextureRef map_base_color{"", TextureColorSpace::SrgbRec709Scene};
-    TextureRef map_normal{"", TextureColorSpace::Data};
-    TextureRef map_orm{"", TextureColorSpace::Data};
-    TextureRef map_roughness{"", TextureColorSpace::Data};
-    TextureRef map_metalness{"", TextureColorSpace::Data};
+    TextureRef map_geometry_normal{"", TextureColorSpace::Data};    ///< geometry_normal
+    TextureRef map_orm{"", TextureColorSpace::Data};                ///< specular_roughness (G) and base_metalness (B)
+    TextureRef map_specular_roughness{"", TextureColorSpace::Data}; ///< specular_roughness
+    TextureRef map_base_metalness{"", TextureColorSpace::Data};     ///< base_metalness
     TextureRef map_emission_color{"", TextureColorSpace::SrgbRec709Scene};
-    TextureRef map_coat_normal{"", TextureColorSpace::Data};
-    TextureRef map_tangent{"", TextureColorSpace::Data};
-    TextureRef map_coat_tangent{"", TextureColorSpace::Data};
+    TextureRef map_geometry_coat_normal{"", TextureColorSpace::Data};  ///< geometry_coat_normal
+    TextureRef map_geometry_tangent{"", TextureColorSpace::Data};      ///< geometry_tangent
+    TextureRef map_geometry_coat_tangent{"", TextureColorSpace::Data}; ///< geometry_coat_tangent
     /// Textured opacity: OpenPBR's presence weight `geometry_opacity` driven by an
-    /// image, so the effective α is `geometry_opacity * map_opacity.a`. A data-space
+    /// image, so the effective α is `geometry_opacity * map_geometry_opacity.a`. A data-space
     /// texture — it carries no colour primaries. There is no separate alpha-test
     /// threshold: α *is* the coverage, resolved stochastically by the renderers.
-    TextureRef map_opacity{"", TextureColorSpace::Data};
+    TextureRef map_geometry_opacity{"", TextureColorSpace::Data};
     TextureRef map_coat_weight{"", TextureColorSpace::Data};
     TextureRef map_transmission_weight{"", TextureColorSpace::Data};
     TextureRef map_subsurface_color{"", TextureColorSpace::SrgbRec709Scene};

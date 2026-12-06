@@ -1,10 +1,10 @@
 bl_info = {
     "name": "Aether Scene Exporter",
     "author": "Aether Tools",
-    "version": (1, 6, 0),
-    "blender": (5, 2, 0),
+    "version": (1, 7, 0),
+    "blender": (5, 4, 0),
     "location": "File > Export > Aether Scene (.scene.toml)",
-    "description": "Export Blender scenes to Aether scene/animation/camera/OBJ files",
+    "description": "Export Blender scenes to Aether scene/animation/camera/OBJ files and OpenPBR materials",
     "category": "Import-Export",
     "support": "COMMUNITY",
 }
@@ -35,7 +35,11 @@ from scene_to_aether.format import (
     quote as _quote,
     single_precision_text as _single_precision_text,
     unique_name,
+    ConversionError,
 )
+from scene_to_aether.openpbr import write_material_library
+
+from .openpbr_materials import material_parameters
 
 # Blender is Z-up / -Y-forward; Aether (like glTF) is Y-up / -Z-forward.
 # CONV is the axis swizzle (x, y, z)_blender -> (x, z, -y)_aether, i.e. a -90°
@@ -1497,6 +1501,49 @@ def _generator_field() -> str:
     return "blender_to_aether/" + ".".join(str(part) for part in bl_info["version"])
 
 
+def _export_openpbr_materials(
+    objects: Iterable[bpy.types.Object],
+    scene: bpy.types.Scene,
+    scene_path: Path,
+) -> str:
+    """Write ``<scene>.materials.toml`` from the materials of the mesh ``objects`` whose surface is
+    Blender's OpenPBR Surface node; return the library's file name, or "" when there is none.
+
+    Every parameter is OpenPBR's, in OpenPBR's unit (``openpbr_materials``); textures are copied
+    under ``textures`` beside the scene. A material whose surface is another shader is not
+    exported: the meshes keep its name, so a library named in the export options can supply it. An
+    OpenPBR node graph without an exact Aether equivalent stops the export with one message that
+    names every such node; nothing is approximated.
+    """
+
+    used: dict[bpy.types.Material, None] = {}
+    for obj in objects:
+        if obj.type == "MESH":
+            for material in obj.data.materials:
+                if material is not None:
+                    used.setdefault(material)
+    library: dict[str, dict[str, object]] = {}
+    failures: list[str] = []
+    for material in used:
+        try:
+            params = material_parameters(material, scene, scene_path.parent / "textures")
+        except ConversionError as error:
+            failures.append(f"material {material.name!r}: {error}")
+            continue
+        if params is not None:
+            library[material.name] = params
+    if failures:
+        raise ConversionError(
+            "the export stopped: these OpenPBR node graphs have no exact Aether equivalent\n  "
+            + "\n  ".join(failures)
+        )
+    if not library:
+        return ""
+    library_path = scene_path.with_suffix(".materials.toml")
+    write_material_library(library_path, library)
+    return library_path.name
+
+
 def _write_scene_toml(
     scene_path: Path,
     meshes: list[dict[str, object]],
@@ -2478,6 +2525,15 @@ class AetherSceneExporter(Operator, ExportHelper):
         default="",
     )
 
+    export_materials: BoolProperty(
+        name="Export OpenPBR Materials",
+        description=(
+            "Write <scene>.materials.toml from the materials whose surface is Blender's OpenPBR "
+            "node; their textures are copied to a textures folder beside the scene"
+        ),
+        default=True,
+    )
+
     render_reference: StringProperty(
         name="Render Reference",
         description="Optional render preset reference",
@@ -2608,6 +2664,7 @@ class AetherSceneExporter(Operator, ExportHelper):
         col.prop(self, "light_luminous_efficacy")
         col.prop(self, "area_light_size")
         col.prop(self, "source_meters_per_unit")
+        layout.prop(self, "export_materials")
         layout.prop(self, "material_libraries")
         layout.prop(self, "render_reference")
         layout.prop(self, "tonemap_reference")
@@ -2643,6 +2700,17 @@ class AetherSceneExporter(Operator, ExportHelper):
             if self.selected_only
             else list(context.scene.objects)
         )
+        # The materials go first: an OpenPBR node graph without an exact Aether equivalent stops
+        # the export before any geometry is written, and the report names every such node.
+        try:
+            exported_library = (
+                _export_openpbr_materials(objects, context.scene, scene_path)
+                if self.export_materials
+                else ""
+            )
+        except ConversionError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
         # Transforms are read from matrix_world / matrix_local below; a script
         # that changes an object and exports right away has not had its
         # depsgraph evaluated yet, so evaluate it once here instead of relying
@@ -2832,11 +2900,14 @@ class AetherSceneExporter(Operator, ExportHelper):
         material_libraries = [
             item.strip() for item in self.material_libraries.split(",") if item.strip()
         ]
+        # The exported OpenPBR library is referenced with the libraries named in the options.
+        if exported_library and exported_library not in material_libraries:
+            material_libraries.insert(0, exported_library)
         render_reference = self.render_reference.strip() or None
         tonemap_reference = self.tonemap_reference.strip() or None
 
-        # Scene-level inline keys (config only - material parameters are never
-        # exported). Unset values stay out of the file entirely.
+        # Scene-level inline keys (configuration only; material parameters are written by the
+        # OpenPBR material export). Unset values stay out of the file entirely.
         render_keys: dict[str, object] = {}
         if self.samples_per_pixel > 0:
             render_keys["samples_per_pixel"] = int(self.samples_per_pixel)

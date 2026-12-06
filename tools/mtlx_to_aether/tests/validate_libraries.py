@@ -38,10 +38,10 @@ from mtlx_to_toml import SUPPORTED_TEXTURE_SLOTS
 # base/normal/ORM subset. The validator still checks the parser's separate gamut rule below.
 TEXTURE_PATHS = {slot[0] for slot in SUPPORTED_TEXTURE_SLOTS.values()}
 ALIASES = {
-    "geometry_normal": "map_normal",
-    "geometry_coat_normal": "map_coat_normal",
-    "geometry_tangent": "map_tangent",
-    "geometry_coat_tangent": "map_coat_tangent",
+    "geometry_normal": "map_geometry_normal",
+    "geometry_coat_normal": "map_geometry_coat_normal",
+    "geometry_tangent": "map_geometry_tangent",
+    "geometry_coat_tangent": "map_geometry_coat_tangent",
 }
 COLORS = {
     "base_color",
@@ -54,7 +54,7 @@ COLORS = {
     "subsurface_color",
     "subsurface_radius_scale",
 }
-BOOLS = {"geometry_thin_walled", "emission_as_light_source"}
+BOOLS = {"geometry_thin_walled"}
 SCALARS = {
     "base_weight",
     "base_metalness",

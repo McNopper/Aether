@@ -1,5 +1,5 @@
 // Opacity-micromap asset tests: the `.micromap.toml` + `.omm` pair parsed by
-// OmmImporter, the material's `map_opacity` input, and the mesh-level
+// OmmImporter, the material's `map_geometry_opacity` input, and the mesh-level
 // `opacity_micromaps` reference that binds a baked micromap to an OBJ group.
 //
 // The micromap is only ever an ACCELERATOR for OpenPBR `geometry_opacity`, so
@@ -100,15 +100,15 @@ TEST(MaterialLibrary, ParsesMapOpacity) {
 
     const auto hero = lib.get("CheckerBall");
     ASSERT_TRUE(hero.has_value());
-    EXPECT_EQ(hero->map_opacity.path, "checker_opacity.png");
-    EXPECT_EQ(hero->map_opacity.colorSpace, aether::TextureColorSpace::Data);
+    EXPECT_EQ(hero->map_geometry_opacity.path, "checker_opacity.png");
+    EXPECT_EQ(hero->map_geometry_opacity.colorSpace, aether::TextureColorSpace::Data);
     EXPECT_FLOAT_EQ(hero->geometry_opacity, 1.0F);
 
     // A material without the map leaves the slot empty — that is the signal the
     // loader uses to decide a mesh needs no cutout handling at all.
     const auto neutral = lib.get("NeutralBall");
     ASSERT_TRUE(neutral.has_value());
-    EXPECT_TRUE(neutral->map_opacity.empty());
+    EXPECT_TRUE(neutral->map_geometry_opacity.empty());
 }
 
 TEST(SceneParser, ParsesOpacityMicromapReferences) {

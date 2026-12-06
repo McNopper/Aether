@@ -197,13 +197,84 @@ TEST(MaterialLibrary, MatchingPrimariesWithEncodedTextureIsAccepted) {
                       "colorspace = \"lin_rec709_scene\"\n"
                       "map_base_color = \"t.png\"\n"
                       "map_base_color_colorspace = \"srgb_rec709_scene\"\n"
-                      "map_normal = \"n.png\"\n"
-                      "map_normal_colorspace = \"data\"\n"};
+                      "map_geometry_normal = \"n.png\"\n"
+                      "map_geometry_normal_colorspace = \"data\"\n"};
     ASSERT_TRUE(f.loaded);
     const auto mat = f.lib.get("Ok");
     ASSERT_TRUE(mat.has_value());
     EXPECT_EQ(mat->map_base_color.colorSpace, aether::TextureColorSpace::SrgbRec709Scene);
-    EXPECT_EQ(mat->map_normal.colorSpace, aether::TextureColorSpace::Data);
+    EXPECT_EQ(mat->map_geometry_normal.colorSpace, aether::TextureColorSpace::Data);
+}
+
+// OpenPBR Surface 1.1.2: name, type, default and unit of every input, stored verbatim.
+
+TEST(MaterialLibrary, DefaultsAreTheOpenPbrOnes) {
+    // The specification's Parameter reference: subsurface_radius 1 (cm), transmission_depth 0 (cm),
+    // thin_film_thickness 0.5 (um), coat_roughness 0, and the unperturbed geometry vectors.
+    const aether::MaterialDesc mat;
+    EXPECT_FLOAT_EQ(mat.subsurface_radius, 1.0F);
+    EXPECT_FLOAT_EQ(mat.transmission_depth, 0.0F);
+    EXPECT_FLOAT_EQ(mat.thin_film_thickness, 0.5F);
+    EXPECT_FLOAT_EQ(mat.coat_roughness, 0.0F);
+    EXPECT_FLOAT_EQ(mat.geometry_normal.z, 0.0F);
+    EXPECT_FLOAT_EQ(mat.geometry_coat_tangent.x, 0.0F);
+    // A consumer working in metres and nanometres converts on load with exactly these factors.
+    EXPECT_FLOAT_EQ(mat.subsurface_radius * aether::kMetresPerOpenPbrLength, 0.01F);
+    EXPECT_FLOAT_EQ(mat.thin_film_thickness * aether::kNanometresPerOpenPbrThickness, 500.0F);
+}
+
+TEST(MaterialLibrary, LengthsAreStoredVerbatim) {
+    // Aether does not rescale an OpenPBR parameter, whatever unit a renderer works in: 2 stays the
+    // 2 cm of the file.
+    MaterialFixture f{"[Honey]\ntransmission_depth = 2.0\nsubsurface_radius = 0.49686\nthin_film_thickness = 0.42\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Honey");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_FLOAT_EQ(mat->transmission_depth, 2.0F);
+    EXPECT_FLOAT_EQ(mat->subsurface_radius, 0.49686F);
+    EXPECT_FLOAT_EQ(mat->thin_film_thickness, 0.42F);
+}
+
+TEST(MaterialLibrary, VectorInputsAreStoredVerbatim) {
+    // The four vector3 inputs are values like every other input: world-space, the zero vector
+    // being the unperturbed normal / tangent of the geometry.
+    MaterialFixture f{"[Tilted]\ngeometry_normal = [0.0, 0.6, 0.8]\ngeometry_coat_tangent = [1.0, 0.0, 0.0]\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Tilted");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_FLOAT_EQ(mat->geometry_normal.y, 0.6F);
+    EXPECT_FLOAT_EQ(mat->geometry_normal.z, 0.8F);
+    EXPECT_FLOAT_EQ(mat->geometry_coat_tangent.x, 1.0F);
+    // The inputs the file does not author keep their default.
+    EXPECT_FLOAT_EQ(mat->geometry_tangent.x, 0.0F);
+    EXPECT_FLOAT_EQ(mat->geometry_coat_normal.z, 0.0F);
+}
+
+TEST(MaterialLibrary, TextureKeysAreNamedAfterTheirInput) {
+    // `map_` followed by the OpenPBR input name; there is no renderer-named alias.
+    MaterialFixture f{"[Textured]\nmap_geometry_normal = \"n.png\"\nmap_geometry_coat_tangent = \"ct.png\"\n"
+                      "map_specular_roughness = \"r.png\"\nmap_base_metalness = \"m.png\"\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Textured");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_EQ(mat->map_geometry_normal.path, "n.png");
+    EXPECT_EQ(mat->map_geometry_coat_tangent.path, "ct.png");
+    EXPECT_EQ(mat->map_specular_roughness.path, "r.png");
+    EXPECT_EQ(mat->map_base_metalness.path, "m.png");
+}
+
+TEST(MaterialLibrary, KeyThatIsNotAnOpenPbrInputIsIgnored) {
+    // A key OpenPBR does not define is reported by the loader (on stderr) and ignored, so nothing
+    // in the material carries it. emission_as_light_source was such a key until it was removed,
+    // and so was the renderer's name for the normal map, spelled in two parts below so that no
+    // rename of the real keys touches this test.
+    MaterialFixture f{"[Lamp]\nemission_luminance = 10.0\nemission_as_light_source = false\nmap_"
+                      "normal = \"old.png\"\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Lamp");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_FLOAT_EQ(mat->emission_luminance, 10.0F);
+    EXPECT_TRUE(mat->map_geometry_normal.empty());
 }
 
 // ── Keyword-table pairing invariant ─────────────────────────────────────────

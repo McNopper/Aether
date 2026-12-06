@@ -1,7 +1,7 @@
 # shaderball_checker.scene — OpenPBR textured-opacity mask vs Vulkan OMM acceleration.
 #
 # Both shaderballs carry the SAME hero material, CheckerBall, which declares a
-# checkerboard opacity texture on the **material** (`map_opacity =
+# checkerboard opacity texture on the **material** (`map_geometry_opacity =
 # checker_opacity.png`). The opacity mask is an OpenPBR Surface 1.1.2 geometry
 # feature (`geometry_opacity` connected to an image) — it works on its own in
 # every renderer, and the Vulkan opacity micromap is only an ACCELERATION of the
@@ -9,7 +9,7 @@
 #
 #   LEFT  (x = +3, mesh shader_ball_plain) — the OpenPBR opacity mask with NO
 #          opacity micromap. Resolved per-hit by the path integrator's stochastic
-#          pass-through gate sampling map_opacity (Hyperion) and by the rasterizer
+#          pass-through gate sampling map_geometry_opacity (Hyperion) and by the rasterizer
 #          alpha-test (Theia). Tests whether OpenPBR opacity works at all.
 #   RIGHT (x = -3, mesh shader_ball_omm) — the SAME mask, accelerated by a
 #          VkMicromapEXT baked onto BallSurface + BaseFoot (RT traversal resolves

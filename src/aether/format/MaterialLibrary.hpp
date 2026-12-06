@@ -52,12 +52,13 @@ namespace aether {
 /// understood today (default). Materials with an unknown model are skipped
 /// with a warning so future models can coexist in one file.
 ///
-/// Keywords are OpenPBR Surface v1.1 parameter names, used verbatim
-/// (https://academysoftwarefoundation.github.io/OpenPBR/). A few longer spec
-/// names map to abbreviated internal fields (e.g. geometry_opacity → opacity,
-/// geometry_thin_walled → thin_walled, geometry_normal → map_normal,
-/// subsurface_radius_scale → subsurface_scale). Foreign-format names
-/// (UsdPreviewSurface / MaterialX / Wavefront MTL) are not accepted.
+/// Keywords are OpenPBR Surface 1.1.2 input names, used verbatim
+/// (https://academysoftwarefoundation.github.io/OpenPBR/): every parameter is
+/// an input with its OpenPBR name, type, default and unit, and a texture
+/// attaches to an input as `map_<input name>`. A key that is neither is
+/// reported on stderr and ignored, so a renderer-specific or misspelled
+/// parameter never passes silently. Foreign-format names (UsdPreviewSurface /
+/// MaterialX / Wavefront MTL) are not accepted.
 class MaterialLibrary {
   public:
     /// Load material definitions from a .materials.toml file.

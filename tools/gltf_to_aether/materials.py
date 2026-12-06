@@ -103,7 +103,6 @@ def convert_material(document: dict, source: Path, material_index: int, output_d
         "base_color": [1.0, 1.0, 1.0], "base_metalness": 0.0,
         "specular_roughness": 1.0, "geometry_opacity": 1.0,
         "emission_color": [0.0, 0.0, 0.0], "emission_luminance": 0.0,
-        "emission_as_light_source": True,
     }
     result = MaterialConversion(name, values, {})
 
@@ -181,7 +180,8 @@ def convert_material(document: dict, source: Path, material_index: int, output_d
     if volume is not None:
         values["transmission_color"] = [float(v) for v in volume.get("attenuationColor", [1, 1, 1])]
         if "attenuationDistance" in volume:
-            values["transmission_depth"] = float(volume["attenuationDistance"])
+            # glTF gives the distance in metres; OpenPBR's transmission_depth is a length in centimetres.
+            values["transmission_depth"] = float(volume["attenuationDistance"]) * 100.0
         thickness = float(volume.get("thicknessFactor", 0.0))
         values["geometry_thin_walled"] = thickness == 0.0
         _approx(result, "KHR_materials_volume",
@@ -194,7 +194,7 @@ def convert_material(document: dict, source: Path, material_index: int, output_d
         normal = material["normalTexture"]
         scale = float(normal.get("scale", 1.0))
         if scale == 1.0:
-            tex("map_normal", normal["index"], "data")
+            tex("map_geometry_normal", normal["index"], "data")
         else:
             path = _texture_path(document, source, normal["index"], prefer_dds=prefer_dds)
             result.requests.append(TextureRequest("normal_scale", "normal_scale", {"normal": path}, {"scale": scale}))

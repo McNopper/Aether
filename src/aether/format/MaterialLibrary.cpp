@@ -12,47 +12,26 @@
 namespace aether {
 namespace {
 
-/// Map an OpenPBR Surface 1.1.2 keyword to the texture-slot struct field that
-/// holds it. Scalar/color material parameters use the **verbatim OpenPBR field
-/// name** (no translation, no abbreviation); only the `geometry_*` normal/tangent
-/// *vector* inputs are realised as the renderer's texture-map slots, so just
-/// those are mapped here. Foreign-format names (UsdPreviewSurface / MaterialX /
-/// Wavefront MTL) are intentionally NOT accepted — files are authored in OpenPBR.
-[[nodiscard]] std::string_view normalise(std::string_view kw) noexcept {
-    // OpenPBR `geometry_*` normal/tangent vector inputs → texture-map slots.
-    if (kw == "geometry_normal") {
-        return "map_normal";
-    }
-    if (kw == "geometry_coat_normal") {
-        return "map_coat_normal";
-    }
-    if (kw == "geometry_tangent") {
-        return "map_tangent";
-    }
-    if (kw == "geometry_coat_tangent") {
-        return "map_coat_tangent";
-    }
-    return kw;
-}
-
 // ── Parameter dispatch ────────────────────────────────────────────────────
 
-void applyKw(MaterialDesc& p, std::string_view rawKw, const toml::node& value) {
-    const std::string_view kw = normalise(rawKw);
-
+/// Apply one key of a material table. Returns false when the key is not an
+/// OpenPBR Surface 1.1.2 input, one of its maps or a map's color space; the
+/// caller reports it, so a renderer-specific or misspelled key never passes
+/// silently. Foreign-format names (UsdPreviewSurface / MaterialX / Wavefront
+/// MTL) are intentionally NOT accepted - files are authored in OpenPBR.
+[[nodiscard]] bool applyKw(MaterialDesc& p, std::string_view kw, const toml::node& value) {
     // Dispatch tables live in MaterialKwTables.hpp (file scope, shared with
     // the KwTablePairingInvariant test); the order below is the parser's
-    // contract: texture paths, color spaces, colors, bools, scalars —
-    // unmatched keys are ignored.
+    // contract: texture paths, color spaces, colors, vectors, bools, scalars.
     //
     // ── Texture map paths (string values) ────────────────────────────────
     if (const auto it = format::texturePathSetters.find(kw); it != format::texturePathSetters.end()) {
         (p.*(it->second)).path = value.value_or<std::string>("");
-        return;
+        return true;
     }
 
     // ── Texture map color spaces (ColorInterop interop IDs) ──────────────
-    // Unknown tokens keep the slot's default and warn — silently treating a
+    // Unknown tokens keep the slot's default and warn - silently treating a
     // wrong color space as data would render wrong colors.
     if (const auto it = format::colorspaceSetters.find(kw); it != format::colorspaceSetters.end()) {
         const std::string token = value.value_or<std::string>("");
@@ -61,30 +40,39 @@ void applyKw(MaterialDesc& p, std::string_view rawKw, const toml::node& value) {
         } else {
             std::cerr << "[aether] unsupported texture colorspace \"" << token << "\" for " << it->second.label << "\n";
         }
-        return;
+        return true;
     }
 
-    // ── Colour keywords (3-element arrays) ────────────────────────────────
+    // ── Color keywords (3-element arrays) ────────────────────────────────
     if (const auto it = format::colorSetters.find(kw); it != format::colorSetters.end()) {
         if (const auto c = asVec3(value)) {
             it->second(p, *c);
         }
-        return;
+        return true;
     }
 
-    // ── Boolean keywords ──────────────────────────────────────────────────
+    // ── Vector keywords (3-element arrays): the OpenPBR vector3 inputs ────
+    if (const auto it = format::vectorSetters.find(kw); it != format::vectorSetters.end()) {
+        if (const auto c = asVec3(value)) {
+            it->second(p, *c);
+        }
+        return true;
+    }
+
+    // ── Boolean keyword ──────────────────────────────────────────────────
     if (const auto it = format::boolSetters.find(kw); it != format::boolSetters.end()) {
         it->second(p, value);
-        return;
+        return true;
     }
 
-    // ── Scalar keywords ───────────────────────────────────────────────────
+    // ── Scalar keywords (lengths verbatim, in OpenPBR's unit) ────────────
     if (const auto it = format::scalarSetters.find(kw); it != format::scalarSetters.end()) {
         if (const auto f = format::asFloat(value)) {
             it->second(p, *f);
         }
-        return;
+        return true;
     }
+    return false;
 }
 
 } // namespace
@@ -204,7 +192,10 @@ bool MaterialLibrary::load(const std::filesystem::path& path) {
                 }
                 continue;
             }
-            applyKw(params, pk, pNode);
+            if (!applyKw(params, pk, pNode)) {
+                std::cerr << "[aether] " << path.filename().string() << ": material \"" << key.str()
+                          << "\": unknown key \"" << pk << "\", ignoring - not an OpenPBR Surface 1.1.2 input\n";
+            }
         }
 
         // Unknown material model: warn and skip — a renderer cannot interpret

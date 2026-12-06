@@ -1,5 +1,5 @@
 # opacity micromap descriptor (Aether omm-text/v1).
-# The baked OMM = (mesh UVs) x (material map_opacity); both sources are
+# The baked OMM = (mesh UVs) x (material map_geometry_opacity); both sources are
 # recorded below so 'omm_bake.py --check' can re-bake and detect drift.
 format = "omm-text/v1"
 source_obj = "shader_ball.obj"

@@ -26,7 +26,9 @@ with tempfile.TemporaryDirectory() as temp:
     library = tomllib.loads((output.parent / "openpbr_default.materials.toml").read_text())
     assert library["model"] == "openpbr"
     assert library["openpbr_default"]["base_color"] == [0.8, 0.8, 0.8]
-    assert library["openpbr_default"]["subsurface_radius"] == 0.01
+    # OpenPBR defaults in OpenPBR units, stored verbatim: 1 cm and 0.5 um.
+    assert library["openpbr_default"]["subsurface_radius"] == 1.0
+    assert library["openpbr_default"]["thin_film_thickness"] == 0.5
 
     # Mixed valid/empty face assignments must retain both materials and restore the source.
     bpy.ops.wm.read_factory_settings(use_empty=True)

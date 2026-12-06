@@ -22,6 +22,8 @@ a finished feature is described in the [README](README.md), and its release is r
 | Thin-lens camera fields | Implemented, GPU verification pending | Aether accepts lens radius/focus distance, the Blender exporter converts DOF, and CameraAssembly carries both values into CameraData. Theia raster/GI now share a per-pixel lens ray; Hyperion already samples the lens. Pinhole output is unchanged by construction. The `dof` scene is ready for both-renderer comparison |
 | Blender camera sensor fit | Fixed in working tree, focused CPU verification complete | The exporter copied `angle_y` even for `HORIZONTAL` fit; the OpenPBR title exported 57.71° instead of 44.9073° at 16:9. `camera_vertical_fov` now applies horizontal/vertical/Auto fit and pixel-aspect-corrected frame aspect. `test_blender_camera.py` passes 12 checks; OpenPBR re-render is pending |
 | High-precision texture sources | Implemented, final package verification pending | Harmonia preserves unconverted 16-bit data as RGBA16 and uses half-float for converted/float sources; focused GPU readback tests pass. The baker keeps exact 8-bit-grid outputs compact and writes non-grid scalar/ORM content as independently decoded RGB16 PNG; graph suite: 96 checks in 25 tests plus 3 caught negative controls. Official v4 preserves 94/98 established derived names, changes four libraries, and identifies six high-precision package inputs. The resumable final packager preserves those six instead of BC7-quantizing them |
+| `map_orm` | Stays as is (owner, 2026-12-06) | `map_orm` is the one texture key not named after one OpenPBR input (G is `specular_roughness`, B is `base_metalness`). The per-input maps `map_specular_roughness` and `map_base_metalness` exist since v1.1.0; whether the packed key gives way to them is a question for a later release |
+| Exporter fixtures on Blender 5.4 | Tested, not regenerated | The seven committed fixture scenes were exported by `blender_to_aether` 1.6.0 with Blender 5.2.3 and 5.3.0 and record that generator. On Blender 5.4.0 Alpha with 1.7.0 all eleven scenes of `test_scenes.py` export and validate; the committed ones differ only in the generator token and, for six, in the default-material binding that a later 1.6.0 export introduced. Regenerating them is not done |
 
 The next format item is the OpenPBR Surface 1.2 track. The renderers' use of the format
 (deformation on the GPU, animated cameras, sequence capture) is planned in the sibling
@@ -46,7 +48,7 @@ File format:
 - Opacity micromaps are addressed by the `o`/`g` name of a sub-mesh and need
   `VK_KHR_opacity_micromap`; Harmonia fails the scene load when the device lacks it (there is no
   opaque fallback).
-- Harmonia uploads all 16 material texture slots. `map_roughness` and `map_metalness` are parsed
+- Harmonia uploads all 16 material texture slots. `map_specular_roughness` and `map_base_metalness` are parsed
   and recorded only; MaterialX conversion packs them into `map_orm`.
 
 Blender exporter (details in [tools/README.md](tools/README.md#blender-scene-exporter-blender_to_aether)):
@@ -132,5 +134,5 @@ Details of the recent releases are in [RELEASE_NOTES.md](RELEASE_NOTES.md); earl
 | v0.7.6 | 2026-10-15 | The unused umbrella header removed; a first layer check | 44 |
 | v0.7.5 | 2026-10-09 | CI on Windows and Linux with the LFS assets and a badge; no library change | 43 on both |
 | v0.7.4 | 2026-09-23 | OpenPBR 1.1.1 default conformance (`coat_ior` 1.6, `thin_film_ior` 1.4, `thin_film_thickness` 500 nm), `specular_weight` above 1 accepted; CMake preset, clang-tidy script, sanitizer option, deterministic floating-point flags | 43 |
-| v0.7.3 | 2026-08-02 | Opacity-micromap asset format: importer, baker, `map_opacity`, mesh references; the `shaderball_checker` scene. Authorable mesh bounds (`bounds`) and `tools/obj_bounds.py` | 42 |
+| v0.7.3 | 2026-08-02 | Opacity-micromap asset format: importer, baker, `map_geometry_opacity`, mesh references; the `shaderball_checker` scene. Authorable mesh bounds (`bounds`) and `tools/obj_bounds.py` | 42 |
 | v0.7.2 | 2026-07-29 | Table-driven material keyword dispatch | |

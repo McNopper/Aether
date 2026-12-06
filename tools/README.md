@@ -9,7 +9,8 @@ program built together with the library. The file format the tools write is desc
 Blender has no OpenPBR surface. The intended workflow with Blender is therefore:
 
 1. Lay out the scene in Blender and export the geometry, the scene and the camera.
-2. Author the OpenPBR materials as TOML, by hand or with the MaterialX converter.
+2. Author the OpenPBR materials as TOML, by hand or with the MaterialX converter - or give the
+   materials in Blender 5.4 or newer the OpenPBR node as their surface and let the exporter write them.
 3. Reference the material library from the exported scene and render it with Theia or Hyperion.
 
 | Tool | Purpose |
@@ -74,8 +75,9 @@ here; the scene loader reports those.
 
 ## Blender scene exporter: `blender_to_aether`
 
-A Blender add-on (File → Export → **Aether Scene (.scene.toml)**) for Blender 5.2 or newer, tested
-with Blender 5.2.3 and 5.3.0. One export writes into the directory of the chosen scene file:
+A Blender add-on (File > Export > **Aether Scene (.scene.toml)**) for Blender 5.4 or newer, the first
+release with the OpenPBR Surface node; tested with Blender 5.4.0 Alpha. One export writes into the
+directory of the chosen scene file:
 
 1. `<name>.scene.toml` — the scene: one `[[mesh]]` block per unique mesh and one `[[node]]` block
    per exported object, plus, as needed, `[[skin]]`, `[[morph]]`, `[animation_clock]` and
@@ -83,9 +85,14 @@ with Blender 5.2.3 and 5.3.0. One export writes into the directory of the chosen
 2. `<name>.camera.toml` — a camera preset, when "Include Camera" is on and the scene has a camera.
    The scene references it from `[camera]`.
 3. One OBJ file per unique mesh, next to the scene.
+4. `<name>.materials.toml` and a `textures/` folder — the materials of the exported meshes whose
+   surface is Blender's OpenPBR Surface node, when "Export OpenPBR Materials" is on.
 
-Blender materials are never converted: they are not OpenPBR and may hold arbitrary node graphs.
-The exporter only writes material *names*; the materials themselves are authored in TOML.
+A material whose surface is another shader (Principled BSDF, a node group, ...) is never converted:
+it is not OpenPBR and may hold arbitrary node graphs. The exporter writes its *name*, and the
+material itself is authored in TOML: by hand, with the MaterialX converter, or by giving the
+material the OpenPBR node as its surface, which the exporter then writes
+([OpenPBR materials](#openpbr-materials)).
 
 ### Install
 
@@ -111,6 +118,7 @@ blender --background --python-expr "import sys; sys.path.append('tools'); \
 | `area_light_size` | `world` | `world`: data size × object world scale (what Blender's renderer draws); `data`: the size property unscaled |
 | `source_meters_per_unit` | 1.0 | Unit conversion applied to the content's transforms (a USD stage's `metersPerUnit`); the power of point, spot and Normalize-on area lights is multiplied by its square |
 | `material_libraries` | empty | Comma-separated material-library files to reference |
+| `export_materials` | on | Write `<name>.materials.toml` from the materials whose surface is Blender's OpenPBR node, and copy their textures to `textures/` |
 | `render_reference` | `presets/preview.render.toml` | Render preset the scene references |
 | `tonemap_reference` | `presets/aces.tonemap.toml` | Tonemap preset the scene references |
 | `camera_ev100` | 12.0 | `ev100` written to the camera preset |
@@ -181,6 +189,42 @@ Materials are bound by name.
   present in the exported OBJ. A slot that no face uses writes no `usemtl` line and gets no entry.
   The sidecar `.mtl` file that Blender writes is deleted and its `mtllib` line is removed, because
   Aether never imports OBJ material definitions.
+
+### OpenPBR materials
+
+Blender 5.4 and newer ship the OpenPBR Surface node (`ShaderNodeBsdfOpenPBR`). Its sockets are the
+OpenPBR inputs, so the exporter needs no table of its own: `tools/blender_to_aether/openpbr_materials.py`
+reads the node that feeds a material's output through the shared OpenPBR table
+(`tools/scene_to_aether/openpbr.py`, pinned against the loader's keyword tables) and writes every
+parameter with its OpenPBR name, in OpenPBR's unit. A length keeps its physical size: Blender
+measures `transmission_depth` and `subsurface_radius` in scene units and the thin film in
+micrometres, and the export writes centimetres and micrometres. One deviation of Blender's node is
+carried, not corrected: its `subsurface_radius` default of 1 is one scene unit where OpenPBR's 1 is
+one centimetre, so the exported value is what Blender renders.
+
+What is exact, and is therefore exported:
+
+- an unlinked socket: its value;
+- `geometry_opacity` from the Alpha output of an image; a colour input from its Color output;
+- `geometry_normal` and `geometry_coat_normal` from the Color output through a tangent-space
+  Normal Map node of strength 1;
+- a float input from the Red output of a Separate Color node fed by an image;
+- `emission_luminance` from that Red output directly, or through one Multiply node with a
+  constant: the map times the material's scale;
+- `specular_roughness` from Green and `base_metalness` from Blue of one image: the packed `map_orm`.
+
+A texture must use the mesh's active render UV layer, and the inputs Aether can texture are the
+ones with a `map_<input>` key. Anything else stops the export before a file is written: the report
+names every material and the node that has no exact equivalent - a Mapping node or a second UV map
+that selects other coordinates, a colour plugged straight into a float socket (Blender takes its
+luminance, an Aether map reads the red channel), a channel other than red, a Normal Map strength
+other than 1, a math node, or a map of an input such as `coat_ior`. Nothing is approximated.
+
+`build_node` is the other direction, for tools that show an Aether material in Blender: it builds
+the node and its textures from a parameter table. Aether numbers the rows of an image from `v = 0`
+and Blender from `v = 1`; the default `flip_v=True` flips V through a Mapping node, which is right
+for a mesh imported from an Aether OBJ as it is. A tangent map (`map_geometry_tangent`,
+`map_geometry_coat_tangent`) has no counterpart in the node and is refused.
 
 ### Animation export
 
@@ -681,17 +725,18 @@ What it converts:
   baked back with the matching color space. Raw data, including transmission scatter, is never
   sRGB-encoded. Normals retain MaterialX channel operations and remap exactly once.
 - `specular_roughness` and `base_metalness` become one packed ORM map (R=1, G=roughness,
-  B=metalness), avoiding the separate `map_roughness`/`map_metalness` slots that are recorded but
+  B=metalness), avoiding the separate `map_specular_roughness`/`map_base_metalness` slots that are recorded but
   not uploaded by Harmonia. Direct references remain available in `--no-bake` symbolic mode.
   Scalar/ORM outputs whose values already lie exactly on the 8-bit grid stay uint8; non-grid values
   are written as uint16 PNG with an explicit big-endian RGB/RGBA16 writer, so Pillow cannot silently
   reduce RGB16 to RGB8. The graph suite independently decodes the PNG bytes and checks every source
   code value.
-- `transmission_depth` and `subsurface_radius` use OpenPBR/MaterialX's default centimetre unit and are
-  converted to Aether's metres at this boundary. `thin_film_thickness` likewise converts OpenPBR
-  micrometres to Aether nanometres. Active subsurface/thin-film materials materialize omitted defaults
-  (1 cm and 0.5 µm). Explicit non-default unit overrides are rejected rather than mis-converted.
-  Native Aether material libraries keep their metre/nanometre values and do not pass through the converter.
+- `transmission_depth` and `subsurface_radius` are OpenPBR lengths in centimetres and
+  `thin_film_thickness` is in micrometres, exactly as the specification's Parameter reference defines
+  them, and the converter writes them unchanged: Aether stores every OpenPBR parameter with its
+  OpenPBR name, type, default and unit, and a renderer that works in another unit converts when it
+  loads the material. Active subsurface/thin-film materials materialize omitted defaults (1 cm and
+  0.5 µm). An explicit `unit` other than OpenPBR's own length units is rejected rather than guessed.
 - Derived `emission_luminance` textures preserve OpenPBR's [0,∞) HDR range: the converter normalizes
   the texture by its authored maximum and writes that maximum as the material scalar. The renderers
   multiply the two, so no highlight energy is clipped. Ordinary [0,1] weight masks are not scaled.
@@ -873,7 +918,7 @@ the empty-OBJ rejection, the Ritter sphere enclosure and the `--write` injection
 Bakes an opacity micromap (`VK_KHR_opacity_micromap`) from an OBJ file and the opacity texture of
 a material, producing the Aether asset pair that `aether::OmmImporter` reads: a `.omm` text sidecar
 and a `.micromap.toml` descriptor. The micromap is the bake product of the mesh's UVs and the
-material's `map_opacity`; the scene references it per OBJ group on the mesh. There is no alpha-test
+material's `map_geometry_opacity`; the scene references it per OBJ group on the mesh. There is no alpha-test
 threshold anywhere in the chain: the opacity is a presence weight, and the bake records a definite
 state only where the opacity is provably 0 or 1.
 
@@ -881,10 +926,10 @@ The format of the two files is described in the
 [README](../README.md#opacity-micromaps).
 
 ```bash
-# scene-driven: bake the groups whose material declares map_opacity and inject the references
+# scene-driven: bake the groups whose material declares map_geometry_opacity and inject the references
 python tools/omm_bake.py --scene assets/shaderball_checker.scene.toml --mesh shader_ball_omm --write
 
-# explicit: bake given groups from one material's map_opacity
+# explicit: bake given groups from one material's map_geometry_opacity
 python tools/omm_bake.py assets/shader_ball.obj \
     --material-lib assets/shaderball_checker.materials.toml \
     --material CheckerBall --groups BallSurface,BaseFoot
@@ -916,7 +961,7 @@ python tools/omm_bake.py --inspect assets/shaderball_checker_omm.micromap.toml -
 
 **Scene-driven mode** reads the scene's first material library and the first `[[instance]]` block
 of the named mesh. The keys of that instance's `materials` map are the group names; a group is
-baked when its material declares `map_opacity`. `[[node]]` blocks are not read, so a scene that
+baked when its material declares `map_geometry_opacity`. `[[node]]` blocks are not read, so a scene that
 places its mesh through a node (every Blender export) needs a hand-written `[[instance]]` or the
 explicit mode. Group names are the OBJ's `o`/`g` names.
 
@@ -957,7 +1002,7 @@ compares each triangle with the stored sidecar. It reports the first 20 differen
 one `index : state` line per sub-triangle.
 
 Exit codes: 0 success, 1 error (an argument problem, a missing file or group, a material without
-`map_opacity`, a malformed sidecar) or drift, 2 when Python is older than 3.11.
+`map_geometry_opacity`, a malformed sidecar) or drift, 2 when Python is older than 3.11.
 
 ### Tests
 
@@ -1004,12 +1049,16 @@ exit code 0 on success):
 
 ```bash
 python tools/mtlx_to_aether/tests/run_tests.py
+python tools/scene_to_aether/tests/test_openpbr_table.py
 python tools/test_obj_transform.py
 python tools/test_obj_bounds.py
 python tools/test_omm_bake.py
 ```
 
-They are not registered with CTest.
+They are not registered with CTest. `test_openpbr_table.py` pins the shared OpenPBR table to the
+converters' defaults and to the keyword tables of the C++ loader, the two length conversions, the
+validation with its negative controls (a renderer key, a misspelt input, an old key name, a value
+out of range) and a written library read back.
 
 The exporter's light conversion needs `bpy` and runs inside headless Blender. Its oracles are what
 Blender defines, none of them the exporter's own code: the conversion functions and the unit-scale
@@ -1024,12 +1073,21 @@ blender --background --factory-startup --python-exit-code 1 --python tools/test_
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_camera.py
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_meshes.py
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_default.py
+blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_openpbr_materials.py
 ```
 
 The camera script checks horizontal, vertical and automatic sensor fit over landscape, square and
 portrait aspects, the sourced OpenPBR title-camera numbers, and invalid-aspect rejection. The default
 script exports an unbound mesh through the real operator and parses both the scene binding and the
 explicit OpenPBR default library.
+
+The OpenPBR material script needs Blender 5.4 or newer and runs no render. Its oracles are the
+specification and the node itself: every available socket of the node is an OpenPBR 1.1.2 input of
+the right kind and default; a parameter table built with the node and exported again is the same
+table; 2 cm and 0.35 um are the same physical lengths in a metre scene and in a centimetre scene;
+nine node graphs that are not exact are refused, each refusal naming its node; and through the real
+operator, the library is written with its textures copied and referenced by the scene, nothing is
+written when the option is off, and an inexact graph cancels the export before a file is written.
 
 ## Repository checks
 

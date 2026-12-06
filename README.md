@@ -444,7 +444,7 @@ Each of the five sections is optional. Only the keys that are present are applie
 |-----|------|---------|
 | `translate`, `rotate`, `rotate_x`, `rotate_y`, `rotate_z`, `scale` | see [Transforms](#transforms) | Placement. Forward is `rotation * (0, 0, -1)`, up is `rotation * (0, 1, 0)`. `scale` is read for symmetry with instances and has no meaning for a camera |
 | `vertical_field_of_view` | number | Vertical field of view in degrees |
-| `ev100` | number | Exposure value of the camera |
+| `ev100` | number | Exposure value of the camera. The consumer multiplies every sample's radiance by the photographic calibration `1 / (1.2 × 2^ev100)`: a luminance of 1.2 nits is the scene-referred value 1.0 at EV100 = 0 (the photometric conversion the OpenPBR Surface specification refers to, Lagarde 2014). Scene lights are photometric, so this factor is part of the format's contract |
 | `exposure_compensation_ev` | number | Additional scene-wide exposure in stops; the consumer multiplies exposure by `2^value`. Absent: 0 |
 | `lens_radius` | number | Thin-lens aperture radius in metres. 0 or absent keeps the pinhole camera |
 | `focus_distance` | number | Thin-lens focus distance in metres; must be finite and positive when authored |
@@ -978,8 +978,8 @@ base_color = [0.720, 0.040, 0.020]
 specular_roughness = 0.55
 coat_weight = 1.0
 coat_roughness = 0.04
-map_opacity = "checker_opacity.png"
-map_opacity_colorspace = "data"
+map_geometry_opacity = "checker_opacity.png"
+map_geometry_opacity_colorspace = "data"
 ```
 
 | File-level key | Default | Meaning |
@@ -991,6 +991,13 @@ Both keys can be overridden inside a material. Colour values are always linear; 
 the primaries. Aether records the declared colour space on each material and converts nothing; the
 consumer converts to the working colour space.
 
+Every material parameter is an OpenPBR Surface 1.1.2 input with its OpenPBR name, type, default and
+unit; the tables below list them. Lengths are OpenPBR's: `subsurface_radius` and `transmission_depth`
+in centimetres, `thin_film_thickness` in micrometres, each a world-space distance that the scale of an
+object's transform does not change. Aether stores these values verbatim and converts nothing here
+either; a renderer that works in metres converts when it loads the material. There is no
+renderer-specific material parameter.
+
 A library with textures is built on these conventions of the renderers:
 
 - A texture path is resolved like a path of the scene: against the scene file's directory first,
@@ -1001,7 +1008,7 @@ A library with textures is built on these conventions of the renderers:
 - `map_orm` carries roughness in G and metalness in B; its R channel is not read.
 - Every map is sampled at mip level 0, so fine detail aliases at a distance.
 - A sub-mesh of a mesh without texture coordinates samples the texel at `(0, 0)` of each map.
-- Without `map_tangent`, anisotropy follows the `u` direction of the texture coordinates.
+- Without `map_geometry_tangent`, anisotropy follows the `u` direction of the texture coordinates.
 
 Scalar parameters (numbers):
 
@@ -1015,23 +1022,23 @@ Scalar parameters (numbers):
 | `specular_roughness_anisotropy` | 0.0 | Clamped to [0, 1] |
 | `specular_ior` | 1.5 | Raised to 1 when smaller |
 | `transmission_weight` | 0.0 | Clamped to [0, 1] |
-| `transmission_depth` | 0.0 | Metres; 0 means no absorption. MaterialX conversion maps OpenPBR's default centimetres to metres |
+| `transmission_depth` | 0.0 | A length in centimetres, a world-space distance; 0 means no absorption |
 | `transmission_scatter_anisotropy` | 0.0 | Clamped to [-1, 1] |
 | `transmission_dispersion_scale` | 0.0 | Raised to 0 when negative |
 | `transmission_dispersion_abbe_number` | 20.0 | |
 | `coat_weight` | 0.0 | Clamped to [0, 1] |
-| `coat_roughness` | 0.3 | Clamped to [0, 1] |
+| `coat_roughness` | 0.0 | Clamped to [0, 1] |
 | `coat_roughness_anisotropy` | 0.0 | Clamped to [0, 1] |
 | `coat_ior` | 1.6 | Raised to 1 when smaller |
 | `coat_darkening` | 1.0 | |
 | `fuzz_weight` | 0.0 | Clamped to [0, 1] |
 | `fuzz_roughness` | 0.5 | |
 | `thin_film_weight` | 0.0 | Clamped to [0, 1] |
-| `thin_film_thickness` | 500 | Film thickness in nanometres; raised to 0 when negative |
+| `thin_film_thickness` | 0.5 | Film thickness in micrometres; raised to 0 when negative |
 | `thin_film_ior` | 1.4 | Raised to 1 when smaller |
 | `emission_luminance` | 0.0 | Nits, range [0,∞). With `map_emission_luminance`, the material scalar is the map's authored scale; their product is the luminance |
 | `subsurface_weight` | 0.0 | Clamped to [0, 1] |
-| `subsurface_radius` | 1.0 | Mean free path length in metres. MaterialX conversion maps OpenPBR's default centimetres to metres |
+| `subsurface_radius` | 1.0 | Mean free path length in centimetres, a world-space distance |
 | `subsurface_scatter_anisotropy` | 0.0 | Clamped to [-1, 1] |
 | `geometry_opacity` | 1.0 | Clamped to [0, 1]; the presence weight of the surface |
 
@@ -1054,12 +1061,13 @@ Boolean parameters (a Boolean, or a number: 0 is false):
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `geometry_thin_walled` | false | The surface is an infinitely thin, double-sided shell |
-| `emission_as_light_source` | true | An input of the format, not of OpenPBR. Set, the emission is a light source: next-event estimation samples it, and the renderers synthesize a light from the mesh. Clear, the emission is visible only: a camera ray sees it, and so does a path right after a perfect mirror. A rough reflection does not show it (the emitter is black there), and it lights nothing |
 
-A textured emitter with `emission_as_light_source = true` is not approximated as a constant-radiance
-NEE light: its color/luminance textures would require a matching spatial power distribution. Instead
-BSDF hits carry its textured emission at every path depth while other, untextured emitters retain NEE.
-This is unbiased (and usually noisier) and never emits from black texels through a constant proxy.
+Every emitter is a light source, as OpenPBR defines it: next-event estimation samples it, and the
+renderers synthesize a light from the mesh. A textured emitter is not approximated as a
+constant-radiance NEE light, because its color/luminance textures would require a matching spatial
+power distribution. Instead BSDF hits carry its textured emission at every path depth while
+untextured emitters retain NEE. This is unbiased (and usually noisier) and never emits from black
+texels through a constant proxy.
 
 Texture maps. Each key is a file path; a key with the suffix `_colorspace` declares the colour
 space of that map. The parser also accepts the OpenPBR vector inputs `geometry_normal`,
@@ -1069,15 +1077,15 @@ corresponding keys.
 | Key | Aliased by the OpenPBR input | Default colour space |
 |-----|------------------------------|----------------------|
 | `map_base_color` | | `srgb_rec709_scene` |
-| `map_normal` | `geometry_normal` | `data` |
+| `map_geometry_normal` | `geometry_normal` | `data` |
 | `map_orm` | | `data` |
-| `map_roughness` | | `data` |
-| `map_metalness` | | `data` |
+| `map_specular_roughness` | | `data` |
+| `map_base_metalness` | | `data` |
 | `map_emission_color` | | `srgb_rec709_scene` |
-| `map_coat_normal` | `geometry_coat_normal` | `data` |
-| `map_tangent` | `geometry_tangent` | `data` |
-| `map_coat_tangent` | `geometry_coat_tangent` | `data` |
-| `map_opacity` | | `data` |
+| `map_geometry_coat_normal` | `geometry_coat_normal` | `data` |
+| `map_geometry_tangent` | `geometry_tangent` | `data` |
+| `map_geometry_coat_tangent` | `geometry_coat_tangent` | `data` |
+| `map_geometry_opacity` | | `data` |
 | `map_coat_weight` | | `data` |
 | `map_transmission_weight` | | `data` |
 | `map_subsurface_color` | | `srgb_rec709_scene` |
@@ -1090,7 +1098,7 @@ corresponding keys.
 - The effective emission luminance is `emission_luminance * map_emission_luminance`. This preserves
   OpenPBR's unbounded HDR range when a converter normalizes a derived map and stores its scale in
   `emission_luminance`. Legacy mapped libraries with scalar zero use an implicit scale of one.
-- The effective opacity is `geometry_opacity` multiplied by the value of `map_opacity`. There is no
+- The effective opacity is `geometry_opacity` multiplied by the value of `map_geometry_opacity`. There is no
   alpha-test threshold: the opacity is the coverage, resolved stochastically by the renderers.
 - The `<key>_colorspace` tokens are `data`, `srgb_rec709_scene`, `lin_rec709_scene`,
   `lin_rec2020_scene` and `lin_ap1_scene`. An unknown token keeps the default and prints a warning on stderr.
@@ -1099,12 +1107,12 @@ corresponding keys.
   primaries matches `lin_rec709_scene`). A material that mixes them is skipped with a warning.
   Data maps carry no primaries and are exempt.
 - Texture paths are recorded as written. Harmonia resolves them like the scene's asset paths.
-- Harmonia uploads all 16 map slots listed above. `map_roughness` and `map_metalness` are parsed and
+- Harmonia uploads all 16 map slots listed above. `map_specular_roughness` and `map_base_metalness` are parsed and
   recorded only; the MaterialX converter packs those inputs into `map_orm`.
-- Without `map_tangent`, the anisotropy follows the u direction of the texture coordinates, the
+- Without `map_geometry_tangent`, the anisotropy follows the u direction of the texture coordinates, the
   default of OpenPBR's reference implementation (`geometry_tangent` is bound to the tangent of the
   geometry). A tangent map stores a direction `(x, y)` in the plane of the texture coordinates,
-  and the anisotropic highlight stretches along it; `map_coat_tangent` does the same for the coat.
+  and the anisotropic highlight stretches along it; `map_geometry_coat_tangent` does the same for the coat.
 - A key that is not listed above is ignored. A value of the wrong type leaves the default.
 
 A material whose parameters are all default is a diffuse grey surface.
@@ -1144,7 +1152,7 @@ ignored and materials are assigned from the scene file.
 
 An opacity micromap tells ray traversal, per small sub-triangle of a mesh triangle, whether the
 textured cut-out of a material makes that piece fully transparent, fully opaque or undecided. It is
-an accelerator for `geometry_opacity` with `map_opacity`: it never changes the image, because an
+an accelerator for `geometry_opacity` with `map_geometry_opacity`: it never changes the image, because an
 undecided piece is handed back to the shader's exact test.
 
 A mesh references one descriptor per OBJ group:
@@ -1254,7 +1262,9 @@ image-based-lighting comparison, the Hyperion reference is rendered at a high sa
   violation.
 - Format keys are full words. A material parameter keeps its OpenPBR name; when OpenPBR and
   MaterialX name something differently, OpenPBR decides. OpenPBR Surface is the material model and
-  the conformance target is version 1.1.2.
+  the conformance target is version 1.1.2, in name, type, default and unit: lengths are OpenPBR's
+  centimetres (`thin_film_thickness`: micrometres), stored verbatim, and a renderer converts to its
+  working unit on load. Aether has no material parameter of its own.
 - Defects are fixed in the code that owns them as soon as they are known; deferring a known defect
   is not an accepted resolution.
 - The build stays free of warnings: warnings are errors, and a warning is fixed at its cause, never
