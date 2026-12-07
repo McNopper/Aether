@@ -3,7 +3,7 @@
 Notes of each Aether release, newest first. A short history of all releases is in
 [PLAN.md](PLAN.md#release-history); older details are in `git log`.
 
-## Aether v1.1.0-pre-alpha (2026-12-06) — prerelease
+## Aether v1.1.0-pre-alpha (2026-12-07) — prerelease
 
 Minor release of the file format and its tools. A material is OpenPBR Surface 1.1.2 exactly — in
 name, type, default and unit — and the Blender exporter writes Blender's OpenPBR node. It is a
