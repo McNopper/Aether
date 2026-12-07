@@ -45,10 +45,11 @@ together with Harmonia, Hyperion and Theia v1.1.0-pre-alpha.
 - `usd_to_aether` reads the authored normals of a stage; scenes converted before were rendered with
   generated normals.
 
-### Release assets
+### Scene downloads (separate from this release)
 
-Two converted scenes as release assets, TOML only, to be loaded with the engine. Both carry their
-license and attribution notices and no mesh, texture or environment file.
+Two converted scenes as a separate download, not part of this release: the pre-release entry
+`scenes-v1.1.0-pre-alpha` of this repository carries them, TOML only, to be loaded with the engine.
+Both carry their license and attribution notices and no mesh, texture or environment file.
 
 - `OpenPBRShaderPlayground_Aether_v1.1.0-pre-alpha.zip`: the four views of the OpenPBR Shader
   Playground (59 TOMLs); 136,975 bytes, SHA-256
@@ -56,8 +57,8 @@ license and attribution notices and no mesh, texture or environment file.
 - `AmazonLumberyardBistro_Aether_v1.1.0-pre-alpha.zip`: the Bistro exterior and wine cellar in the
   real-time ray-traced configuration — static and without the analytic light for rasterization
   (6 TOMLs); 272,508 bytes, SHA-256
-  `133ee4c29623b9abeaf2d2db422b68f8251af207f4325204e2ac4a5c0f2b03ad`. The interior is not included: its lighting is too dark to render as authored
-  (its notice in the package has the measurements).
+  `133ee4c29623b9abeaf2d2db422b68f8251af207f4325204e2ac4a5c0f2b03ad`. The interior is not included: its lighting is
+  too dark to render as authored (the notice in the package has the measurements).
 
 ### Verification
 
