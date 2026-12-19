@@ -3,6 +3,27 @@
 Notes of each Aether release, newest first. A short history of all releases is in
 [PLAN.md](PLAN.md#release-history); older details are in `git log`.
 
+## Aether v1.2.1-pre-alpha (2026-12-19) — prerelease
+
+Data-only release. Two asset libraries carried `transmission_depth` values authored in the
+pre-v1.1.0 metre convention and were missed by the by-provenance length migration, so the
+v1.1.0 centimetre reinterpretation made their glass absorb about 100x too much (the reported
+black `dragon_teapot`). Both are migrated to OpenPBR's units while preserving the authored
+physical values: `dragon_teapot` 0.35 → 35.0, `openpbr_advanced` 0.60/0.40 → 60.0/40.0 cm.
+Verified: the dragon re-render restores the emerald glass (green-excess +41.2 against the
+broken −11.7; the working history +37.7/+37.9); 215/215 tests pass.
+
+The four-view Shader Playground scene package needed **no** migration: its length values are
+verbatim the Adobe `.mtlx` authoring in OpenPBR's units (bottle 0.25, paper 0.05, OJ 4,
+bubbles 2000/0.3, pacifierRubber 0.49686 match the source exactly), and an audit sweep that
+"fixed" 12 of its materials against a wrong default-value hypothesis was disproven by that
+source and reverted in full. No v1.2.0 release was cut for Aether (the family's v1.2.0 change
+was CI-only, untagged `487f8f1`); this release joins the family line at v1.2.1-pre-alpha, a
+patch release of fixes only.
+
+It is a prerelease and is released together with Harmonia, Hyperion and Theia
+v1.2.1-pre-alpha.
+
 ## Aether v1.1.0-pre-alpha (2026-12-07) — prerelease
 
 Minor release of the file format and its tools. A material is OpenPBR Surface 1.1.2 exactly — in
