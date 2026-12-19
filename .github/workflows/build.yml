@@ -52,6 +52,16 @@ jobs:
           # and trusted-local XML parsing (B314/B405); B101 assert = test style
           bandit -r tools/ -q --skip B101,B314,B404,B405,B603,B607
 
+      # §3 dependency-vulnerability gate (Harmonia/tools/check_vcpkg_advisories.py
+      # over this repo's vcpkg.json: the pinned dependency closure against the OSV
+      # vcpkg ecosystem, fail-closed with a query-path control probe).
+      - uses: actions/checkout@v4
+        with:
+          repository: McNopper/Harmonia
+          path: Harmonia
+      - name: vcpkg advisories (OSV)
+        run: python Harmonia/tools/check_vcpkg_advisories.py vcpkg.json
+
       - name: actionlint
         run: actionlint .github/workflows/build.yml
 
