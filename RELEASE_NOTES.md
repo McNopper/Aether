@@ -3,6 +3,12 @@
 Notes of each Aether release, newest first. A short history of all releases is in
 [PLAN.md](PLAN.md#release-history); older details are in `git log`.
 
+## Aether v1.2.2-pre-alpha (2026-12-20) — prerelease
+
+Patch release (maintenance only): `tools/check_arch.py` vendored at the skill's canonical
+1.5.2 (the architecture gate re-runs clean on this repo), and the `device_fault_*.bin` GPU
+fault dumps are ignored. Released with the family.
+
 ## Aether v1.2.1-pre-alpha (2026-12-19) — prerelease
 
 Data-only release. Two asset libraries carried `transmission_depth` values authored in the
