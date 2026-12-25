@@ -51,8 +51,10 @@ renderer-specific convention.
 **100 % OpenPBR Surface 1.1.2, in name, type, default and unit.** The parameter reference of the
 specification is the contract (`transmission_depth`, `subsurface_radius`: centimetres;
 `thin_film_thickness`: micrometres; `emission_luminance`: nits). Aether stores every value verbatim
-and has no material key that OpenPBR does not define - a renderer hint does not become a material
-parameter. A renderer that works in another unit converts when it loads the material, exactly as it
+and has no material parameter key that OpenPBR does not define - a renderer hint does not become a material
+parameter. The library keys `model`, `colorspace` and `description` and the reserved `[meta]` block are
+metadata, not parameters: `description` and `[meta]` are pure agent context (like scene `[meta]`) that
+renderers never read, and `[meta]` is never loaded as a material. A renderer that works in another unit converts when it loads the material, exactly as it
 converts colour spaces. Changing a unit, a default or a name in Aether to match another renderer is
 a defect, not an alignment.
 

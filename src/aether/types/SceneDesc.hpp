@@ -302,7 +302,10 @@ struct LinkMeta {
     /// Content count: how many groups (OBJ groups/objects, material slots) the
     /// linked file holds — a size hint readable without opening the file.
     std::uint32_t groups = 0;
-    std::vector<std::string> materials; ///< flat name list (per-material one-liners: deferred)
+    std::vector<std::string> materials; ///< flat name list
+    /// Optional per-material one-liners, keyed by material name (authored as the
+    /// `material_descriptions` string table in the link summary). Pure AI context.
+    std::map<std::string, std::string> materialDescriptions;
 };
 
 /// Optional agent-legible metadata, authored directly in the scene TOML.

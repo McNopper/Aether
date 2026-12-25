@@ -966,19 +966,30 @@ itself.
 | `triangles` | integer | Triangle count |
 | `groups` | integer | Number of groups in the file |
 | `materials` | array of strings | Names of the materials in the file |
+| `material_descriptions` | table of strings | Optional per-material one-liners, keyed by material name (for `kind = "material-library"`) |
 
 The same tables can be written as keys inside `[meta]`, quoted: `"link.<path>" = { kind = "mesh" }`.
-Both forms are read the same way. Link summaries are stored in `SceneDesc::links`.
+Both forms are read the same way. Link summaries are stored in `SceneDesc::links` (and
+`material_descriptions` in `LinkMeta::materialDescriptions`; both
+`material_descriptions = { WhiteWall = "Matte plaster" }` and a nested
+`[meta.link."<path>".material_descriptions]` table work).
 
 ### Material libraries
 
-A material library is one TOML file: two optional file-level keys and one table per material.
+A material library is one TOML file: two optional file-level keys, an optional `[meta]` block and
+one table per material (an optional `description` key in a material table gives its one-line prose
+summary).
 
 ```toml
 model = "openpbr"
 colorspace = "lin_rec709_scene"
 
+[meta]
+title = "Studio library"
+description = "Shared studio materials"
+
 [CheckerBall]
+description = "Red checker ball with a clear coat"
 base_color = [0.720, 0.040, 0.020]
 specular_roughness = 0.55
 coat_weight = 1.0
@@ -986,6 +997,27 @@ coat_roughness = 0.04
 map_geometry_opacity = "checker_opacity.png"
 map_geometry_opacity_colorspace = "data"
 ```
+
+#### Library metadata
+
+`[meta]` and per-material `description` are agent-legible prose, like scene `[meta]`. They never
+affect rendering: renderers ignore them. Both are lenient — an absent or wrong-typed key keeps its
+default and never causes an error. `MaterialLibrary::meta()` returns the `MaterialLibraryMeta`
+block; a material's `description` is stored on `MaterialDesc::description` (default empty).
+
+| `[meta]` key | Type | Default | Meaning |
+|--------------|------|---------|---------|
+| `schema` | string | `"aether-materials"` | Name of the library metadata schema |
+| `version` | integer | `1` | Metadata schema version |
+| `model` | string | `"openpbr"` | Material model tag of the library |
+| `title` | string | empty | Short title of the library |
+| `description` | string | empty | What the library contains |
+| `generator` | string | empty | Tool that wrote the file, with its version |
+
+`meta` is a reserved top-level table name: `[meta]` is never loaded as a material (so a material
+cannot be named `meta`), and it does not count toward `MaterialLibrary::size()` or appear in
+`materials()`. Per material, `model`, `colorspace` and `description` are the three metadata keys
+alongside the OpenPBR inputs and `map_*` texture keys.
 
 | File-level key | Default | Meaning |
 |----------------|---------|---------|

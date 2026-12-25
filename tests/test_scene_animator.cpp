@@ -1156,6 +1156,7 @@ void expectSceneEqual(const aether::SceneDesc& a, const aether::SceneDesc& b) {
         EXPECT_EQ(x.triangles, y.triangles);
         EXPECT_EQ(x.groups, y.groups);
         EXPECT_EQ(x.materials, y.materials);
+        EXPECT_EQ(x.materialDescriptions, y.materialDescriptions);
         EXPECT_EQ(x.bounds.has_value(), y.bounds.has_value());
         if (x.bounds.has_value() && y.bounds.has_value()) {
             EXPECT_EQ(x.bounds->min, y.bounds->min);

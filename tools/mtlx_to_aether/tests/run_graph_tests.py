@@ -24,10 +24,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
 
 import mtlx_graph
 import mtlx_to_toml as conv
 import package_textures
+import validate_libraries
 
 FAILURES: list[str] = []
 CHECKS = 0
@@ -1310,7 +1312,8 @@ def test_texture_packager_preserves_precision(ws: Workspace) -> None:
     )
     (source / "manifest.json").write_text("{}", encoding="utf-8")
     original = (
-        'model = "openpbr"\n[A]\nmap_emission_luminance = "../tex/hdr.png"\n'
+        'model = "openpbr"\n[meta]\ntitle = "Packed"\ndescription = "Library meta"\n'
+        '[A]\ndescription = "A mat"\nmap_emission_luminance = "../tex/hdr.png"\n'
         'map_base_color = "../tex/color.png"\n[B]\nmap_orm = "../tex/hdr.png"\n'
     )
     (source / "materials/library.materials.toml").write_text(original, encoding="utf-8")
@@ -1323,6 +1326,13 @@ def test_texture_packager_preserves_precision(ws: Workspace) -> None:
         f"packager deduplicates references and counts precision: {payload}",
     )
     check(payload["problems"] == [], f"packager reports no oversize output: {payload['problems']}")
+    check(
+        payload["materials"] == {"library.materials.toml": ["A", "B"]}
+        and payload["material_variants"] == 2
+        and 'description = "A mat"' in (output / "materials/library.materials.toml").read_text(encoding="utf-8")
+        and '[meta]' in (output / "materials/library.materials.toml").read_text(encoding="utf-8"),
+        f"packager skips [meta] in the material list and preserves metadata text: {payload['materials']}",
+    )
     packed_hdr = package_textures.read_png16(output / "textures/hdr_preview.png")
     check(
         packed_hdr.dtype == np.uint16
@@ -1340,6 +1350,31 @@ def test_texture_packager_preserves_precision(ws: Workspace) -> None:
         f"all material paths are rewritten to packaged textures: {converted}",
     )
     raises(lambda: package_textures.package(source, source), ValueError, "differ")
+
+
+def test_library_metadata_keys(ws: Workspace) -> None:
+    ws.png("base.png", [[(255, 255, 255)]])
+    ok = ws.root / "ok.materials.toml"
+    ok.write_text(
+        'model = "openpbr"\n[meta]\ntitle = "Lib"\ndescription = "Library prose"\nversion = 2\n'
+        '[A]\ndescription = "Matte wall"\nmap_base_color = "tex/base.png"\n'
+        'map_base_color_colorspace = "srgb_rec709_scene"\n[B]\nbase_metalness = 1.0\n',
+        encoding="utf-8",
+    )
+    problems: list[str] = []
+    count, refs, _files = validate_libraries.validate_library(ok, problems)
+    check(count == 2 and refs == 1 and problems == [], f"validator skips [meta] and accepts description: {count} {problems}")
+
+    bad = ws.root / "bad.materials.toml"
+    bad.write_text('[meta]\ntitle = "L"\n[A]\ndescription = 7\n[metadata]\nbogus_key = 1\n', encoding="utf-8")
+    problems = []
+    count, _refs, _files = validate_libraries.validate_library(bad, problems)
+    check(
+        count == 2
+        and any("'description' must be a string" in p for p in problems)
+        and any("bogus_key" in p for p in problems),
+        f"validator flags non-string description and treats [metadata] (not [meta]) as a material: {problems}",
+    )
 
 
 TESTS = [
@@ -1370,6 +1405,7 @@ TESTS = [
     test_udim_normalization_is_opt_in,
     test_texture_packager_preserves_precision,
     test_command_line,
+    test_library_metadata_keys,
 ]
 
 

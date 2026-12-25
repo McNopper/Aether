@@ -305,4 +305,69 @@ TEST(MaterialLibrary, KwTablePairingInvariant) {
     }
 }
 
+// ── Library metadata ([meta] block and per-material description) ────────────
+
+TEST(MaterialLibrary, LibraryMetaLandsAndIsNotAMaterial) {
+    MaterialFixture f{"model = \"openpbr\"\n"
+                      "[meta]\n"
+                      "title = \"Studio Library\"\n"
+                      "description = \"Shared studio materials\"\n"
+                      "generator = \"hand/1.0\"\n"
+                      "version = 3\n"
+                      "[Wall]\n"
+                      "description = \"Matte white plaster\"\n"
+                      "base_color = [0.5, 0.5, 0.5]\n"};
+    ASSERT_TRUE(f.loaded);
+    EXPECT_EQ(f.lib.size(), 1U) << "[meta] must not create a material named meta";
+    EXPECT_FALSE(f.lib.get("meta").has_value());
+    const auto& meta = f.lib.meta();
+    EXPECT_EQ(meta.schema, "aether-materials");
+    EXPECT_EQ(meta.version, 3U);
+    EXPECT_EQ(meta.model, "openpbr");
+    EXPECT_EQ(meta.title, "Studio Library");
+    EXPECT_EQ(meta.description, "Shared studio materials");
+    EXPECT_EQ(meta.generator, "hand/1.0");
+
+    const auto wall = f.lib.get("Wall");
+    ASSERT_TRUE(wall.has_value());
+    EXPECT_EQ(wall->description, "Matte white plaster");
+    EXPECT_FLOAT_EQ(wall->base_color.x, 0.5F);
+}
+
+TEST(MaterialLibrary, LibraryMetaAbsentUsesDefaults) {
+    MaterialFixture f{"[Plain]\nbase_weight = 0.5\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto& meta = f.lib.meta();
+    EXPECT_EQ(meta.schema, "aether-materials");
+    EXPECT_EQ(meta.version, 1U);
+    EXPECT_EQ(meta.model, "openpbr");
+    EXPECT_TRUE(meta.title.empty());
+    EXPECT_TRUE(meta.description.empty());
+    EXPECT_TRUE(meta.generator.empty());
+    const auto mat = f.lib.get("Plain");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_TRUE(mat->description.empty());
+}
+
+TEST(MaterialLibrary, LibraryMetaAndDescriptionAreLenient) {
+    // Wrong-typed meta keys and a non-string material description keep their
+    // defaults and never fail the load or drop the material's parameters.
+    MaterialFixture f{"[meta]\n"
+                      "title = 42\n"
+                      "version = \"three\"\n"
+                      "description = [1, 2]\n"
+                      "[Mat]\n"
+                      "description = 7\n"
+                      "specular_roughness = 0.25\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto& meta = f.lib.meta();
+    EXPECT_TRUE(meta.title.empty());
+    EXPECT_EQ(meta.version, 1U);
+    EXPECT_TRUE(meta.description.empty());
+    const auto mat = f.lib.get("Mat");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_TRUE(mat->description.empty());
+    EXPECT_FLOAT_EQ(mat->specular_roughness, 0.25F);
+}
+
 } // namespace

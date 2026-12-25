@@ -1155,6 +1155,52 @@ bounds = { min = [-1.0, 0.0, 0.0], max = [1.0, 0.0, 0.0], frame = 42, orientatio
     expectQuatNear(y.bounds->orientation, 0.0F, 0.0F, 0.0F, 1.0F);
 }
 
+TEST(SceneParser, LinkMetaMaterialDescriptionsLand) {
+    // Inline table form and [meta.link."<path>".material_descriptions] header
+    // form land identically on LinkMeta::materialDescriptions.
+    NodeScene f{"link_mat_desc",
+                R"toml([meta.link."a.materials.toml"]
+kind = "material-library"
+materials = ["WhiteWall", "Glass"]
+material_descriptions = { WhiteWall = "Matte plaster", Glass = "Clear soda-lime glass" }
+
+[meta.link."b.materials.toml"]
+kind = "material-library"
+[meta.link."b.materials.toml".material_descriptions]
+Chrome = "Polished chrome"
+
+[[mesh]]
+name = "ball"
+type = "sphere"
+radius = 0.5
+)toml"};
+    ASSERT_TRUE(f.scene.has_value()) << f.error;
+    ASSERT_EQ(f.scene->links.size(), 2U);
+    const auto& a = f.scene->links.at("a.materials.toml");
+    EXPECT_EQ(a.materials.size(), 2U);
+    ASSERT_EQ(a.materialDescriptions.size(), 2U);
+    EXPECT_EQ(a.materialDescriptions.at("WhiteWall"), "Matte plaster");
+    EXPECT_EQ(a.materialDescriptions.at("Glass"), "Clear soda-lime glass");
+    const auto& b = f.scene->links.at("b.materials.toml");
+    ASSERT_EQ(b.materialDescriptions.size(), 1U);
+    EXPECT_EQ(b.materialDescriptions.at("Chrome"), "Polished chrome");
+}
+
+TEST(SceneParser, LinkMetaMaterialDescriptionsLenient) {
+    NodeScene f{"link_mat_desc_lenient",
+                R"toml([meta.link."x.materials.toml"]
+material_descriptions = "not a table"
+
+[meta.link."y.materials.toml"]
+material_descriptions = { Good = "fine", Bad = 3 }
+)toml"};
+    ASSERT_TRUE(f.scene.has_value()) << f.error;
+    EXPECT_TRUE(f.scene->links.at("x.materials.toml").materialDescriptions.empty());
+    const auto& y = f.scene->links.at("y.materials.toml");
+    ASSERT_EQ(y.materialDescriptions.size(), 1U);
+    EXPECT_EQ(y.materialDescriptions.at("Good"), "fine");
+}
+
 TEST(SceneParser, LinkMetaDoesNotChangeResolvedInstances) {
     // The same flat scene with and without [meta]/[meta.link] annotations must
     // resolve to identical instance lists: the summaries are authoring-layer.

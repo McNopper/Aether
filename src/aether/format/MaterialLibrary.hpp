@@ -1,6 +1,7 @@
 #ifndef AETHER_FORMAT_MATERIALLIBRARY_HPP
 #define AETHER_FORMAT_MATERIALLIBRARY_HPP
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -10,20 +11,39 @@
 
 namespace aether {
 
+/// Optional `[meta]` block of a `.materials.toml` library: agent-legible library
+/// metadata (like the scene's `[meta]`), never read by renderers. Every key is
+/// optional and lenient (a wrong TOML type keeps the default).
+struct MaterialLibraryMeta {
+    std::string schema = "aether-materials";
+    std::uint32_t version = 1;
+    std::string model = "openpbr";
+    std::string title;
+    std::string description;
+    std::string generator;
+};
+
 /// Loads a `<name>.materials.toml` OpenPBR material library into renderer-agnostic
 /// CPU structs.
 ///
 /// FORMAT
 /// ──────
-/// A TOML document. Every top-level table is a material named by its key; its
-/// keys are OpenPBR Surface v1.1 parameter names. Colors are 3-element float
-/// arrays, scalars are numbers, texture maps are string paths, `thin_walled` is
-/// a bool. Any unrecognised key is silently ignored.
+/// A TOML document. Every top-level table except `[meta]` is a material named by
+/// its key; its keys are OpenPBR Surface v1.1 parameter names plus the metadata
+/// key `description`. Colors are 3-element float arrays, scalars are numbers,
+/// texture maps are string paths, `thin_walled` (input `geometry_thin_walled`)
+/// is a bool. Unrecognised keys are reported on stderr and ignored. `[meta]` is
+/// reserved for library metadata (a material cannot be named `meta`).
 ///
 ///   model = "openpbr"               # file-level material model (optional)
 ///   colorspace = "lin_rec709_scene" # file-level input color space (optional)
 ///
+///   [meta]
+///   title = "Studio library"
+///   description = "Shared studio materials"
+///
 ///   [WhiteWall]
+///   description = "Matte white plaster wall"
 ///   base_color = [0.725, 0.710, 0.680]
 ///   specular_roughness = 1.0
 ///
@@ -78,8 +98,13 @@ class MaterialLibrary {
         return m_materials;
     }
 
+    /// The library's `[meta]` block (defaults when the file has none). Pure agent
+    /// context — consumers rendering a scene never need to read it.
+    [[nodiscard]] const MaterialLibraryMeta& meta() const noexcept { return m_meta; }
+
   private:
     std::unordered_map<std::string, MaterialDesc> m_materials;
+    MaterialLibraryMeta m_meta;
 };
 
 } // namespace aether

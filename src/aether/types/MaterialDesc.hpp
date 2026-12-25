@@ -44,8 +44,10 @@ inline constexpr float kNanometresPerOpenPbrThickness = 1000.0F; ///< thin_film_
 
 /// Parsed OpenPBR Surface v1.1.2 material - pure CPU data, no GPU types.
 ///
-/// Every field is an OpenPBR Surface 1.1.2 input with its OpenPBR name, type, default and unit; the
-/// specification's Parameter reference is the contract, and there is no parameter of another kind.
+/// Every material parameter field is an OpenPBR Surface 1.1.2 input with its OpenPBR name, type,
+/// default and unit; the specification's Parameter reference is the contract. The non-parameter
+/// fields (`model`, `inputColorSpace`, `description` and the texture maps) are library metadata and
+/// never affect shading as OpenPBR inputs (`description` is pure agent context, like SceneMeta).
 ///
 /// Color-valued fields (base_color, specular_color, …) are stored in the space
 /// declared by `inputColorSpace`; non-color data (subsurface_radius_scale,
@@ -123,6 +125,11 @@ struct MaterialDesc {
     /// Material model this description follows. Only "openpbr" exists today;
     /// the tag is recorded so future material models can coexist in one file.
     std::string model{"openpbr"};
+
+    // ── library metadata (pure context, not an OpenPBR input) ──────────────
+    /// One-line agent-readable description from the material table's `description`
+    /// key (default empty). Renderers never read it; it never changes shading.
+    std::string description;
 
     // ── input color space of the color values and color textures ───────────
     /// Applies to all color-valued fields above and all color texture maps

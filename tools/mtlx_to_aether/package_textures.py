@@ -151,7 +151,7 @@ def package(source: Path, output: Path, max_dimension: int = 1024) -> dict:
         text = library.read_text(encoding="utf-8")
         names = []
         for material, table in document.items():
-            if not isinstance(table, dict):
+            if not isinstance(table, dict) or material == "meta":
                 continue
             names.append(material)
             for key, value in table.items():

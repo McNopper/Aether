@@ -281,6 +281,13 @@ void parseLinkTable(const toml::table& linkTbl, const std::string& path, SceneDe
             }
         }
     }
+    if (const toml::table* descs = linkTbl["material_descriptions"].as_table()) {
+        for (auto&& [matName, node] : *descs) {
+            if (const auto d = node.value<std::string>()) {
+                lm.materialDescriptions.insert_or_assign(std::string{matName.str()}, *d);
+            }
+        }
+    }
     if (const toml::table* bounds = linkTbl["bounds"].as_table()) {
         const auto mn = bounds->get("min");
         const auto mx = bounds->get("max");

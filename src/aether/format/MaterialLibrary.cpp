@@ -162,11 +162,39 @@ bool MaterialLibrary::load(const std::filesystem::path& path) {
         defaultModel = *m;
     }
 
-    // Every top-level table is a material named by its key.
+    // Optional [meta] block: library-level agent context, lenient like the
+    // scene's [meta] — absent or wrong-typed keys keep their defaults. [meta]
+    // is reserved and never parsed as a material named "meta".
+    m_meta = MaterialLibraryMeta{};
+    if (const toml::table* meta = root["meta"].as_table()) {
+        if (const auto v = (*meta)["schema"].value<std::string>()) {
+            m_meta.schema = *v;
+        }
+        if (const auto v = (*meta)["version"].value<std::int64_t>()) {
+            m_meta.version = static_cast<std::uint32_t>(*v);
+        }
+        if (const auto v = (*meta)["model"].value<std::string>()) {
+            m_meta.model = *v;
+        }
+        if (const auto v = (*meta)["title"].value<std::string>()) {
+            m_meta.title = *v;
+        }
+        if (const auto v = (*meta)["description"].value<std::string>()) {
+            m_meta.description = *v;
+        }
+        if (const auto v = (*meta)["generator"].value<std::string>()) {
+            m_meta.generator = *v;
+        }
+    }
+
+    // Every top-level table except [meta] is a material named by its key.
     for (auto&& [key, node] : root) {
         const toml::table* matTbl = node.as_table();
         if (matTbl == nullptr) {
             continue; // skip scalar top-level keys (e.g. `colorspace`, `model`)
+        }
+        if (key.str() == "meta") {
+            continue; // reserved library metadata table
         }
 
         MaterialDesc params;
@@ -189,6 +217,12 @@ bool MaterialLibrary::load(const std::filesystem::path& path) {
             if (pk == "model") {
                 if (const auto m = pNode.value<std::string>()) {
                     params.model = *m;
+                }
+                continue;
+            }
+            if (pk == "description") {
+                if (const auto d = pNode.value<std::string>()) {
+                    params.description = *d;
                 }
                 continue;
             }

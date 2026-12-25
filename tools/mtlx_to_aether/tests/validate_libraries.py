@@ -121,13 +121,17 @@ def validate_library(path: Path, problems: list[str]) -> tuple[int, int, set[Pat
     materials = references = 0
     files: set[Path] = set()
     for name, table in document.items():
-        if not isinstance(table, dict):
-            continue
+        if not isinstance(table, dict) or name == "meta":
+            continue  # non-table file keys and the reserved [meta] block
         materials += 1
         colorspaces: dict[str, str] = {}
         colorspace = table.get("colorspace", library_colorspace)
         for key, value in table.items():
             if key in {"model", "colorspace"}:
+                continue
+            if key == "description":
+                if not isinstance(value, str):
+                    problems.append(f"{path.name} [{name}]: 'description' must be a string")
                 continue
             if key not in ALLOWED:
                 problems.append(f"{path.name} [{name}]: Aether ignores the key '{key}'")

@@ -697,13 +697,14 @@ class OpacityInput:
 
 def _load_material_library(path: Path) -> dict[str, dict]:
     """Parse a material-library TOML into ``{name: table}`` (skipping the
-    file-level ``model`` / ``colorspace`` scalar keys)."""
+    file-level ``model`` / ``colorspace`` scalar keys and the reserved
+    ``[meta]`` metadata table)."""
     with open(path, "rb") as f:
         root = tomllib.load(f)
     return {
         key: val
         for key, val in root.items()
-        if isinstance(val, dict) and key not in ("render", "camera", "tonemap")
+        if isinstance(val, dict) and key not in ("render", "camera", "tonemap", "meta")
     }
 
 

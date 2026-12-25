@@ -345,7 +345,7 @@ def check_explicit_bake_endtoend(tmp: Path) -> list[str]:
     lib = _write(
         tmp,
         "m.toml",
-        'model = "openpbr"\n[Hero]\nmap_opacity = "c.png"\n',
+        'model = "openpbr"\n[Hero]\nmap_geometry_opacity = "c.png"\n',
     )
     rc = omm.main([
         str(obj_path),
@@ -374,6 +374,24 @@ def check_explicit_bake_endtoend(tmp: Path) -> list[str]:
     return errors
 
 
+def check_meta_library_skipped(tmp: Path) -> list[str]:
+    p = _write(
+        tmp,
+        "meta.materials.toml",
+        'model = "openpbr"\ncolorspace = "lin_rec709_scene"\n'
+        '[render]\nspp = 4\n[camera]\nfov = 45\n[tonemap]\nname = "hable"\n'
+        '[meta]\ntitle = "Lib"\ndescription = "Library prose"\n'
+        '[Hero]\ndescription = "Hero card"\ngeometry_opacity = 0.75\n',
+    )
+    mats = omm._load_material_library(p)
+    errors: list[str] = []
+    if set(mats) != {"Hero"}:
+        errors.append(f"expected only Hero material, got {sorted(mats)}")
+    if mats.get("Hero", {}).get("description") != "Hero card":
+        errors.append(f"material description lost: {mats.get('Hero')}")
+    return errors
+
+
 # ── Runner ───────────────────────────────────────────────────────────────────
 
 
@@ -389,6 +407,7 @@ CHECKS = [
     ("scene_injection", check_scene_injection),
     ("explicit_rejects_no_opacity", check_explicit_rejects_no_opacity),
     ("explicit_bake_endtoend", check_explicit_bake_endtoend),
+    ("meta_library_skipped", check_meta_library_skipped),
 ]
 
 
