@@ -116,6 +116,7 @@ namespace aether {
 ///                component is a parse error, and the node id must name a
 ///                [[node]] entry)
 ///     interpolation = "step" | "linear" | "cubic_spline"
+///     extrapolation = "clamp" | "loop" | "pingpong"     # optional, default "clamp"
 ///                                     (optional, default "linear"; glTF 2.0
 ///                                     sampler semantics, 1:1)
 ///     times  = [ ... ]               (finite, strictly ascending)
@@ -130,7 +131,7 @@ namespace aether {
 /// track is a parse ERROR naming the target). Component tracks drive ONE TRS
 /// scalar with the same policies as their parent parameter; a rotation
 /// component write renormalizes the whole quaternion. Validity at evaluation:
-/// samples clamp to [times.front, times.back] (loop/wrap reserved); rotation
+/// samples default to clamping to [times.front, times.back] (extrapolation loop/pingpong wrap time); rotation
 /// keys are normalized at load and every sampled quaternion renormalized
 /// (linear rotation blends as shortest-arc slerp); scale components floor
 /// away from zero. EVALUATION IS AETHER-SIDE — the renderers advance the

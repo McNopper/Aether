@@ -39,13 +39,15 @@ namespace aether {
 ///   interpolation = "step" | "linear" | "cubic_spline"  # optional, default
 ///                                                      # "linear" (glTF 2.0
 ///                                                      # sampler semantics)
+///   extrapolation = "clamp" | "loop" | "pingpong"  # optional, default "clamp"
 ///   times  = [ ... ]  # finite, strictly ascending
 ///   values = [ ... ]  # flat floats; `arity` per key — for cubic_spline each
 ///                     # key carries inTangent, value, outTangent (3 * arity)
 ///
 /// VALIDITY (clamp/normalize on the whole valid parameter range): time
-/// outside `[times.front, times.back]` clamps to the endpoint key's value
-/// (loop/wrap reserved, not in scope); rotation keys are normalized at load
+/// outside `[times.front, times.back]` follows `extrapolation` (default clamp
+/// to the endpoint key value; loop/pingpong wrap or fold time into the span);
+/// rotation keys are normalized at load
 /// and every sampled quaternion is renormalized; scale components floor away
 /// from zero (`kScaleFloor`); non-finite values, non-ascending times, wrong
 /// value arity, empty tracks and unknown targets are PARSE ERRORS; a

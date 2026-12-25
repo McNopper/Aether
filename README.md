@@ -658,6 +658,7 @@ whenever `[[animation]]` tracks exist. Times in tracks are seconds.
 |-----|------|---------|
 | `target` | string | Required. `nodes/<id>/<parameter>`, `nodes/<id>/<parameter>/<component>` or `morphs/<mesh>/<name>` |
 | `interpolation` | string | `"step"`, `"linear"` or `"cubic_spline"`; default `"linear"` |
+| `extrapolation` | string | `"clamp"`, `"loop"` or `"pingpong"`; default `"clamp"` — time mapping outside the key span |
 | `times` | array of numbers | Key times in seconds: non-empty, finite, strictly ascending |
 | `values` | array of numbers | Flat key values; the number of values per key depends on the target and the interpolation |
 
@@ -679,8 +680,11 @@ Sampling follows the glTF 2.0 sampler semantics:
 | `linear` | Component-wise linear blend; rotation uses shortest-arc slerp |
 | `cubic_spline` | Cubic Hermite curve over the two values and the two tangents; tangents are values per second |
 
-- Outside the key range the track holds the first or the last key. A track with one key is
-  constant. Looping is not supported.
+- Time outside the key range follows `extrapolation`: `"clamp"` holds the first or last key
+  value (default), `"loop"` repeats with period `last - first` (`t` wraps into `[first, last)`,
+  so `t = last` maps to the first key), and `"pingpong"` alternates forward and backward cycles
+  of period `2 * (last - first)` (the last key is the turning point). The mapping is pure time
+  remapping and applies to every interpolation mode; a track with one key is constant.
 - Rotation keys are normalized when the file is loaded and every sampled quaternion is normalized
   again. A component track that writes one rotation component normalizes the whole quaternion.
 - Every scale component in a track that is smaller than `1e-6` is raised to `1e-6`.
@@ -689,7 +693,8 @@ Sampling follows the glTF 2.0 sampler semantics:
   time.
 
 Rejected at parse time, each with a message that names the track's target: a missing or malformed
-`target`, an unknown node, parameter, component or morph target, an unknown `interpolation`, empty
+`target`, an unknown node, parameter, component or morph target, an unknown `interpolation`,
+an unknown `extrapolation`, empty
 `times` or `values`, a non-finite number, times that are not strictly ascending, a wrong number of
 values, and a missing or non-positive clock when tracks exist.
 

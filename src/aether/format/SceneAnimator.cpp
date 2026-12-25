@@ -214,6 +214,22 @@ bool parseAnimations(const toml::table& root, SceneDesc& desc, std::string* erro
             }
         }
 
+        // extrapolation outside the key span (optional, default clamp); unknown token: error
+        if (const auto extrapolation = (*tbl)["extrapolation"].value<std::string>()) {
+            if (*extrapolation == "clamp") {
+                track.extrapolation = AnimationTrack::Extrapolation::Clamp;
+            } else if (*extrapolation == "loop") {
+                track.extrapolation = AnimationTrack::Extrapolation::Loop;
+            } else if (*extrapolation == "pingpong") {
+                track.extrapolation = AnimationTrack::Extrapolation::PingPong;
+            } else {
+                if (error != nullptr) {
+                    *error = label + ": unknown extrapolation '" + *extrapolation + "' (clamp | loop | pingpong)";
+                }
+                return false;
+            }
+        }
+
         // Bind the parameter through the registry: ANI5 morph-weight tracks
         // resolve through the `morphs/<mesh>/<name>` grammar against the
         // completed morph list; everything else is `nodes/<id>/<parameter>`
@@ -365,8 +381,8 @@ namespace {
 /// LINEAR: binding.blend between the surrounding keys (component lerp; the
 /// rotation binding slerps shortest-arc). CUBIC_SPLINE: Hermite basis
 /// h00*v_k + h10*dt*outT_k + h01*v_{k+1} + h11*dt*inT_{k+1}, then makeValid.
-/// Time outside [first, last] clamps to the endpoint key's value; a
-/// single-key track is constant (the k + 1 == keyCount branch).
+/// Time outside [first, last] follows `track.extrapolation` (clamp default;
+/// loop/pingpong wrap `t` into the key span first); a single-key track is constant.
 void sampleTrack(const AnimationTrack& track, const AnimationTargetBinding& binding, float t, float* out) {
     const std::size_t keyCount = track.times.size();
     const bool spline = track.interpolation == AnimationTrack::Interpolation::CubicSpline;
@@ -376,6 +392,30 @@ void sampleTrack(const AnimationTrack& track, const AnimationTargetBinding& bind
     const std::size_t valueOffset = spline ? binding.arity : 0U;
     const float* times = track.times.data();
     const float* values = track.values.data();
+
+    // Time mapping outside [first, last]: pure time remap, independent of interpolation.
+    if (keyCount > 1 && track.extrapolation != AnimationTrack::Extrapolation::Clamp) {
+        const float first = times[0];
+        const float span = times[keyCount - 1] - first;
+        if (span > 0.0F && std::isfinite(span) && std::isfinite(t)) {
+            if (track.extrapolation == AnimationTrack::Extrapolation::Loop) {
+                float s = std::fmod(t - first, span);
+                if (s < 0.0F) {
+                    s += span;
+                }
+                t = first + s; // in [first, last)
+            } else {           // PingPong: period 2*span, mirrored on the way back
+                const float period = 2.0F * span;
+                float s = std::fmod(t - first, period);
+                if (s < 0.0F) {
+                    s += period;
+                }
+                const float u = s <= span ? s : (period - s); // in [0, span]
+                t = first + u;                                // in [first, last]
+            }
+        }
+    }
+
     const std::size_t k = keyAtOrBefore(times, keyCount, t);
     const auto key = [&](std::size_t index) { return values + index * stride + valueOffset; };
 

@@ -1734,4 +1734,110 @@ vertical_field_of_view = 45.0
     }
 }
 
+// ── EXTRAPOLATION (loop / wrap beyond the key span) ──────────────────────────
+
+constexpr std::string_view kTrackT0123X = R"toml([[animation]]
+target = "nodes/n/translation/x"
+times = [0.0, 1.0, 3.0]
+values = [0.0, 10.0, 30.0]
+)toml";
+
+TEST(SceneAnimator, ExtrapolationDefaultIsClampAndExplicitClampMatches) {
+    AnimScene def{"ex_def", std::string{kBallNode} + std::string{kTrackT0123X}};
+    ASSERT_TRUE(def.scene.has_value()) << def.error;
+    EXPECT_EQ(def.scene->animations[0].extrapolation, aether::AnimationTrack::Extrapolation::Clamp);
+
+    AnimScene clamp{"ex_cl", std::string{kBallNode} + std::string{kTrackT0123X} + "extrapolation = \"clamp\"\n"};
+    ASSERT_TRUE(clamp.scene.has_value()) << clamp.error;
+
+    for (const float t : {-1.0F, 0.0F, 0.5F, 2.5F, 5.0F}) {
+        const float a = aether::SceneAnimator::evaluate(*def.scene, t).instances[0].translation.x;
+        const float b = aether::SceneAnimator::evaluate(*clamp.scene, t).instances[0].translation.x;
+        EXPECT_FLOAT_EQ(a, b);
+    }
+    EXPECT_FLOAT_EQ(aether::SceneAnimator::evaluate(*def.scene, -1.0F).instances[0].translation.x, 0.0F);
+    EXPECT_FLOAT_EQ(aether::SceneAnimator::evaluate(*def.scene, 5.0F).instances[0].translation.x, 30.0F);
+}
+
+TEST(SceneAnimator, ExtrapolationLoopWrapsIntoTheKeySpan) {
+    AnimScene f{"ex_loop", std::string{kBallNode} + std::string{kTrackT0123X} + "extrapolation = \"loop\"\n"};
+    ASSERT_TRUE(f.scene.has_value()) << f.error;
+    EXPECT_EQ(f.scene->animations[0].extrapolation, aether::AnimationTrack::Extrapolation::Loop);
+    const auto x = [&](float t) { return aether::SceneAnimator::evaluate(*f.scene, t).instances[0].translation.x; };
+    EXPECT_FLOAT_EQ(x(0.0F), 0.0F);
+    EXPECT_FLOAT_EQ(x(0.5F), 5.0F);
+    EXPECT_FLOAT_EQ(x(1.0F), 10.0F);
+    EXPECT_FLOAT_EQ(x(2.5F), 25.0F);
+    // Period = 3.0: t = last wraps to the first key; negative times wrap forward.
+    EXPECT_FLOAT_EQ(x(3.0F), 0.0F);
+    EXPECT_FLOAT_EQ(x(4.5F), 15.0F);
+    EXPECT_NEAR(x(-0.5F), 25.0F, 1.0e-4F);
+    EXPECT_NEAR(x(-1.0F), 20.0F, 1.0e-4F);
+}
+
+TEST(SceneAnimator, ExtrapolationPingPongAlternatesForwardAndBackward) {
+    AnimScene f{"ex_pp", std::string{kBallNode} + std::string{kTrackT0123X} + "extrapolation = \"pingpong\"\n"};
+    ASSERT_TRUE(f.scene.has_value()) << f.error;
+    const auto x = [&](float t) { return aether::SceneAnimator::evaluate(*f.scene, t).instances[0].translation.x; };
+    // Period = 6.0 (2 * span 3.0): peaks at t = 3.0 on the last key, returns to start at t = 6.0.
+    EXPECT_FLOAT_EQ(x(0.0F), 0.0F);
+    EXPECT_FLOAT_EQ(x(1.0F), 10.0F);
+    EXPECT_FLOAT_EQ(x(3.0F), 30.0F);
+    EXPECT_NEAR(x(4.5F), 15.0F, 1.0e-4F);
+    EXPECT_NEAR(x(5.5F), 5.0F, 1.0e-4F);
+    EXPECT_FLOAT_EQ(x(6.0F), 0.0F);
+    EXPECT_NEAR(x(-1.5F), 15.0F, 1.0e-4F);
+}
+
+TEST(SceneAnimator, ExtrapolationAppliesToStepAndNonZeroStartTime) {
+    AnimScene step{"ex_step",
+                   std::string{kBallNode} + std::string{kTrackT0123X} +
+                       "interpolation = \"step\"\nextrapolation = \"loop\"\n"};
+    ASSERT_TRUE(step.scene.has_value()) << step.error;
+    const auto x = [&](float t) { return aether::SceneAnimator::evaluate(*step.scene, t).instances[0].translation.x; };
+    // Span [0, 3] (period 3), keys at 0 (value 0) and 1 (value 10): inside a looped step span
+    // t' lands in [0, 3), so key 1 IS reached (unlike a 2-key span where key 2 sits at t'=last).
+    EXPECT_FLOAT_EQ(x(3.5F), 0.0F);        // wraps to t' = 0.5 (< 1)
+    EXPECT_FLOAT_EQ(x(4.2F), 10.0F);       // wraps to t' = 1.2 (>= 1, key 1)
+    EXPECT_NEAR(x(-0.2F), 10.0F, 1.0e-4F); // wraps to t' = 2.8 (key 1)
+
+    AnimScene offset{"ex_off",
+                     std::string{kBallNode} +
+                         R"toml([[animation]]
+target = "nodes/n/translation/x"
+extrapolation = "loop"
+times = [2.0, 4.0]
+values = [5.0, 9.0]
+)toml"};
+    ASSERT_TRUE(offset.scene.has_value()) << offset.error;
+    const auto xo = [&](float t) {
+        return aether::SceneAnimator::evaluate(*offset.scene, t).instances[0].translation.x;
+    };
+    // Non-zero start (span [2, 4), period 2): t = 0 wraps by whole periods to t' = 2.0; t = 1 -> t' = 3.0.
+    EXPECT_FLOAT_EQ(xo(0.0F), 5.0F);
+    EXPECT_FLOAT_EQ(xo(1.0F), 7.0F);
+}
+
+TEST(SceneAnimator, SingleKeyLoopIsConstantAndUnknownTokenRejected) {
+    AnimScene one{"ex_one",
+                  std::string{kBallNode} +
+                      R"toml([[animation]]
+target = "nodes/n/translation"
+extrapolation = "loop"
+times = [1.0]
+values = [7.0, 8.0, 9.0]
+)toml"};
+    ASSERT_TRUE(one.scene.has_value()) << one.error;
+    for (const float t : {-100.0F, 0.0F, 100.0F}) {
+        const auto tr = aether::SceneAnimator::evaluate(*one.scene, t).instances[0].translation;
+        EXPECT_FLOAT_EQ(tr.x, 7.0F);
+        EXPECT_FLOAT_EQ(tr.y, 8.0F);
+        EXPECT_FLOAT_EQ(tr.z, 9.0F);
+    }
+
+    AnimScene bad{"ex_bad", std::string{kBallNode} + std::string{kTrackT0123X} + "extrapolation = \"wrap\"\n"};
+    EXPECT_FALSE(bad.scene.has_value());
+    EXPECT_NE(bad.error.find("extrapolation"), std::string::npos) << bad.error;
+}
+
 } // namespace

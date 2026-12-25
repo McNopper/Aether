@@ -217,8 +217,9 @@ struct MorphTarget {
 /// slang-math (x, y, z, w) order, scale 3; every component row arity 1). For
 /// `Interpolation::CubicSpline` each key carries glTF CUBICSPLINE layout —
 /// `inTangent`, `value`, `outTangent` — so `3 * arity` floats per key.
-/// Samples clamp to `[times.front, times.back]` (loop/wrap is reserved, not
-/// in scope); a single-key track is constant. The evaluation APIs are
+/// Samples default to clamping to `[times.front, times.back]` (`extrapolation =
+/// "clamp"`); `"loop"` and `"pingpong"` wrap/fold time into the key span before
+/// sampling (a single-key track is constant in every mode). The evaluation APIs are
 /// `aether::SceneAnimator::evaluate` (seconds) and
 /// `aether::SceneAnimator::evaluateAtTick` (ticks over the scene's clock).
 struct AnimationTrack {
@@ -246,6 +247,16 @@ struct AnimationTrack {
         Linear,      ///< component lerp; the rotation binding slerps (shortest arc)
         CubicSpline, ///< per-key in/out tangents, Hermite basis h00/h10/h01/h11
     };
+
+    /// Time mapping outside `[times.front, times.back]` (applied before key
+    /// lookup, so it is independent of the interpolation mode).
+    enum class Extrapolation : std::uint8_t {
+        Clamp,    ///< hold the endpoint key value outside the key span (default)
+        Loop,     ///< repeat cyclically: wrap into [first, last), span = last - first
+        PingPong, ///< alternate forward and backward cycles of period 2 * span
+    };
+
+    Extrapolation extrapolation = Extrapolation::Clamp; ///< default when the TOML omits it
 
     std::string target; ///< as authored: "nodes/<id>/<parameter>"
 
