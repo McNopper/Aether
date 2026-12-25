@@ -119,6 +119,8 @@ blender --background --python-expr "import sys; sys.path.append('tools'); \
 | `source_meters_per_unit` | 1.0 | Unit conversion applied to the content's transforms (a USD stage's `metersPerUnit`); the power of point, spot and Normalize-on area lights is multiplied by its square |
 | `material_libraries` | empty | Comma-separated material-library files to reference |
 | `export_materials` | on | Write `<name>.materials.toml` from the materials whose surface is Blender's OpenPBR node, and copy their textures to `textures/` |
+| `bake_opacity_micromaps` | off | Bake opacity micromaps with `tools/omm_bake.py` for groups whose resolved material has `map_geometry_opacity` and write `opacity_micromaps` into `[[mesh]]`. Exports material-group `g` lines so each group has its own `g.name`; scenes using them require `VK_KHR_opacity_micromap`. Opacity textures must be 8-bit non-indexed PNGs (other formats are skipped with a warning) |
+| `bake_opacity_micromap_level` | 2 | Subdivision level for `bake_opacity_micromaps` (`0` to `6`) |
 | `render_reference` | `presets/preview.render.toml` | Render preset the scene references |
 | `tonemap_reference` | `presets/aces.tonemap.toml` | Tonemap preset the scene references |
 | `camera_ev100` | 12.0 | `ev100` written to the camera preset |
@@ -569,7 +571,7 @@ reported, so the warning is not shown: a scene in imperial units or with a scale
 | Format feature | Why |
 |----------------|-----|
 | `type = "box"`, `type = "sphere"` | Analytic shapes are authored by hand; Blender geometry always exports as a real OBJ |
-| `opacity_micromaps` | Produced by `tools/omm_bake.py` and assembled in the scene by hand |
+| `opacity_micromaps` | Written by the exporter when `bake_opacity_micromaps` is on, otherwise assembled by hand from `tools/omm_bake.py` output (`--write` injects into `[[mesh]]`) |
 | Flat `[[instance]]` blocks | Every object becomes a `[[node]]`; the parser resolves the same flat list |
 | `[meta]` `schema`, `version`, `model`, `units`, `assembly` | The parser's defaults hold for an export (`aether-scene`, `1`, `openpbr`, `m`, empty); `title` and `description` are the two keys the export writes |
 
@@ -1074,7 +1076,15 @@ blender --background --factory-startup --python-exit-code 1 --python tools/test_
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_meshes.py
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_default.py
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_openpbr_materials.py
+blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_omm.py
 ```
+
+The opacity-micromap script (`test_blender_omm.py`) exports single-material, two-material and non-PNG
+cut-out fixtures with `bake_opacity_micromaps` on and off: it checks that the default export is
+unchanged, that `opacity_micromaps` keys equal ObjImporter `g.name` sub-mesh labels and match
+`[[group]]` / `.omm` groups, that `omm_bake.py --check` re-bakes without drift, that non-PNG opacity
+textures are skipped with a warning without failing the export, and that `aether-validate` (when
+built under `build/`) accepts both scenes.
 
 The camera script checks horizontal, vertical and automatic sensor fit over landscape, square and
 portrait aspects, the sourced OpenPBR title-camera numbers, and invalid-aspect rejection. The default

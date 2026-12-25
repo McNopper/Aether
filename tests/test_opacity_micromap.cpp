@@ -15,6 +15,7 @@
 #include <string>
 
 #include "aether/format/MaterialLibrary.hpp"
+#include "aether/format/ObjImporter.hpp"
 #include "aether/format/OmmImporter.hpp"
 #include "aether/format/SceneParser.hpp"
 #include "aether/types/OpacityMicromap.hpp"
@@ -135,4 +136,85 @@ TEST(SceneParser, ParsesOpacityMicromapReferences) {
         EXPECT_TRUE(group == "BallSurface" || group == "BaseFoot");
         EXPECT_EQ(file, "shaderball_checker_omm.micromap.toml");
     }
+}
+
+TEST(OmmImporter, BlenderExporterGoldenDescriptorBindsOnlyItsGGroup) {
+    // Golden text emitted verbatim by blender_to_aether's bake helper
+    // (render_micromap_toml(..., rel_base=scene_dir) + render_omm). Pins both C++
+    // importers and SceneParser to the exporter's exact bytes and to Harmonia's
+    // lookup rule (`g.name` key present as a `[[group]]` name in that file).
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "aether_omm_blender_golden_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+
+    const std::string objText = "o Mixed\n"
+                                "g Mixed_Cut\nusemtl Cut\n"
+                                "v 0 0 0\nv 1 0 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nf 1/1 2/2 3/3\n"
+                                "g Mixed_Plain\nusemtl Plain\n"
+                                "v 0 0 1\nv 1 0 1\nv 1 1 1\nvt 0 0\nvt 1 0\nvt 1 1\nf 4/4 5/5 6/6\n";
+    {
+        std::ofstream out(dir / "Mixed.obj", std::ios::binary);
+        out << objText;
+    }
+    {
+        std::ofstream out(dir / "Mixed_omm.omm", std::ios::binary);
+        out << "# Mixed.obj opacity micromap text source (omm-text/v1)\n"
+               "# Source texture: cut.png\n\n"
+               "G Mixed_Cut\n"
+               "# 1 triangles, material=Cut, level=2, format=2, geometry_opacity=1\n"
+               "S -4\n";
+    }
+    const fs::path tomlPath = dir / "Mixed_omm.micromap.toml";
+    {
+        std::ofstream out(tomlPath, std::ios::binary);
+        out << "# opacity micromap descriptor (Aether omm-text/v1).\n"
+               "format = \"omm-text/v1\"\n"
+               "source_obj = \"Mixed.obj\"\n"
+               "source_scene = \"scene.scene.toml\"\n"
+               "source_material_library = \"lib.materials.toml\"\n"
+               "source_texture = \"textures/cut.png\"\n"
+               "default_subdivision_level = 2\n"
+               "default_format = 2\n\n"
+               "[data]\n"
+               "file = \"Mixed_omm.omm\"\n\n"
+               "[[group]]\n"
+               "name = \"Mixed_Cut\"\n"
+               "source_material = \"Cut\"\n"
+               "triangle_count = 1  # base triangles (T + S)\n"
+               "record_count = 0  # T records (special = 1)\n"
+               "usage = []\n";
+    }
+
+    const auto groups = aether::ObjImporter::parse(dir / "Mixed.obj");
+    ASSERT_TRUE(groups.has_value());
+    ASSERT_EQ(groups->size(), 2U);
+    EXPECT_EQ((*groups)[0].name, "Mixed_Cut");
+    EXPECT_EQ((*groups)[0].materialName, "Cut");
+    EXPECT_EQ((*groups)[1].name, "Mixed_Plain");
+    EXPECT_EQ((*groups)[1].materialName, "Plain");
+
+    const auto ommData = aether::OmmImporter::parse(tomlPath);
+    ASSERT_TRUE(ommData.has_value());
+    ASSERT_EQ(ommData->groups.size(), 1U);
+    EXPECT_EQ(ommData->groups[0].name, "Mixed_Cut");
+    EXPECT_EQ(ommData->groups[0].triangleCount, 1U);
+    EXPECT_EQ(ommData->groups[0].micromapIndices.size(), 1U);
+    EXPECT_EQ(ommData->groups[0].micromapIndices[0], -4) << "special -4 preserved";
+
+    // SceneParser stores opacity_micromaps on MeshDesc keyed by the group label.
+    const fs::path scenePath = writeTemp("aether_omm_blender_scene.toml",
+                                         "[[mesh]]\n"
+                                         "name = \"Mixed\"\n"
+                                         "path = \"Mixed.obj\"\n"
+                                         "opacity_micromaps = { \"Mixed_Cut\" = \"Mixed_omm.micromap.toml\" }\n");
+    const auto scene = aether::SceneParser::parse(scenePath);
+    ASSERT_TRUE(scene.has_value());
+    ASSERT_EQ(scene->meshes.size(), 1U);
+    ASSERT_EQ(scene->meshes[0].opacityMicromaps.count("Mixed_Cut"), 1U);
+    EXPECT_EQ(scene->meshes[0].opacityMicromaps.at("Mixed_Cut"), "Mixed_omm.micromap.toml");
+
+    std::filesystem::remove(scenePath, ec);
+    fs::remove_all(dir, ec);
 }

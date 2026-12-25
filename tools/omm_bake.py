@@ -910,26 +910,33 @@ def render_micromap_toml(
     omm_filename: str,
     default_level: int,
     default_fmt: int,
+    rel_base: Path | None = None,
 ) -> str:
     """Render the ``.micromap.toml`` descriptor: parameters, the ``[data]``
     sidecar reference, recorded sources (mesh + material + texture) for
     ``--check``, and one ``[[group]]`` per baked group with its usage
-    histogram."""
+    histogram. `rel_base` is the descriptor's directory: when given, recorded
+    source paths are written relative to it (so a texture under ``textures/``
+    resolves for ``--check``); default keeps bare filenames for legacy callers."""
     def base(p):
         # relative filenames keep the asset portable
         return p.name
+    def rel(p):
+        if rel_base is None:
+            return base(p)
+        return os.path.relpath(p.resolve(), rel_base.resolve()).replace("\\", "/")
     lines: list[str] = [
         "# opacity micromap descriptor (Aether omm-text/v1).",
         "# The baked OMM = (mesh UVs) x (material map_geometry_opacity); both sources are",
         "# recorded below so 'omm_bake.py --check' can re-bake and detect drift.",
         'format = "omm-text/v1"',
-        f'source_obj = "{base(obj_path)}"',
+        f'source_obj = "{rel(obj_path)}"',
     ]
     if scene_path is not None:
-        lines.append(f'source_scene = "{base(scene_path)}"')
+        lines.append(f'source_scene = "{rel(scene_path)}"')
     if lib_path is not None:
-        lines.append(f'source_material_library = "{base(lib_path)}"')
-    lines.append(f'source_texture = "{base(texture_path)}"')
+        lines.append(f'source_material_library = "{rel(lib_path)}"')
+    lines.append(f'source_texture = "{rel(texture_path)}"')
     lines.extend(
         [
             "default_subdivision_level = %d" % default_level,

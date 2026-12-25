@@ -392,6 +392,67 @@ def check_meta_library_skipped(tmp: Path) -> list[str]:
     return errors
 
 
+def check_micromap_rel_base_roundtrip(tmp: Path) -> list[str]:
+    """render_micromap_toml(rel_base=...) writes scene-relative source paths so
+    `omm_bake --check` resolves textures in a textures/ subdir and non-1 scalar."""
+    sub = tmp / "rel_case"
+    tex_dir = sub / "textures"
+    tex_dir.mkdir(parents=True, exist_ok=True)
+    w, h = 16, 16
+    pixels = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            a = 255 if ((x // 4 + y // 4) % 2 == 0) else 0
+            i = (y * w + x) * 4
+            pixels[i : i + 4] = bytes((255, 255, 255, a))
+    (tex_dir / "cut.png").write_bytes(omm.encode_png_rgba(w, h, bytes(pixels)))
+    lib_path = _write(
+        sub,
+        "mats.materials.toml",
+        'model = "openpbr"\n[Cut]\ngeometry_opacity = 0.8\nmap_geometry_opacity = "textures/cut.png"\n',
+    )
+    obj_path = _write(
+        sub,
+        "mesh.obj",
+        "o card\nusemtl Cut\ng card_Cut\n"
+        "v 0 0 0\nv 1 0 0\nv 1 1 0\n"
+        "vt 0 0\nvt 1 0\nvt 1 1\n"
+        "f 1/1 2/2 3/3\n",
+    )
+    obj = omm.parse_obj(obj_path)
+    mat = omm._load_material_library(lib_path)["Cut"]
+    tex, scalar = omm._material_opacity(mat, lib_path.parent)
+    inp = omm.OpacityInput(material="Cut", texture_path=Path(tex), scalar=scalar, level=2, fmt=omm.FORMAT_FOUR_STATE)
+    gb = omm.bake_group(obj, "card_Cut", inp)
+    omm_path = sub / "card_omm.omm"
+    toml_path = sub / "card_omm.micromap.toml"
+    omm_path.write_text(omm.render_omm(obj_path, [gb], {"card_Cut": inp}, Path(tex)), encoding="utf-8")
+    toml_text = omm.render_micromap_toml(
+        obj_path, None, lib_path, Path(tex), [gb], {"card_Cut": inp}, omm_path.name, 2, omm.FORMAT_FOUR_STATE, rel_base=sub
+    )
+    toml_path.write_text(toml_text, encoding="utf-8")
+
+    errors: list[str] = []
+    import tomllib as _toml
+
+    desc = _toml.loads(toml_path.read_text(encoding="utf-8"))
+    if desc.get("source_texture") != "textures/cut.png":
+        errors.append(f"source_texture not scene-relative: {desc.get('source_texture')}")
+    if desc.get("source_material_library") != "mats.materials.toml":
+        errors.append(f"source_material_library wrong: {desc.get('source_material_library')}")
+    rc = omm.main(["--check", str(toml_path), "--quiet"])
+    if rc != 0:
+        errors.append(f"re-bake drift check failed rc={rc}")
+
+    # Default (rel_base=None) still writes bare basenames like before.
+    legacy = omm.render_micromap_toml(
+        obj_path, None, lib_path, Path(tex), [gb], {"card_Cut": inp}, omm_path.name, 2, omm.FORMAT_FOUR_STATE
+    )
+    if 'source_texture = "cut.png"' not in legacy:
+        errors.append("legacy default source_texture changed")
+    return errors
+
+
 # ── Runner ───────────────────────────────────────────────────────────────────
 
 
@@ -408,6 +469,7 @@ CHECKS = [
     ("explicit_rejects_no_opacity", check_explicit_rejects_no_opacity),
     ("explicit_bake_endtoend", check_explicit_bake_endtoend),
     ("meta_library_skipped", check_meta_library_skipped),
+    ("micromap_rel_base_roundtrip", check_micromap_rel_base_roundtrip),
 ]
 
 

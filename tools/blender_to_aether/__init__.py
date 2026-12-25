@@ -194,6 +194,7 @@ def _export_obj_file(
     obj_path: Path,
     export_materials: bool = False,
     flip_uv_v: bool = True,
+    material_groups: bool = False,
 ) -> None:
     prev_active = bpy.context.view_layer.objects.active
     prev_selected = [o for o in bpy.context.selected_objects]
@@ -226,6 +227,10 @@ def _export_obj_file(
                 # keys of the [[node]] materials map (single-slot objects keep
                 # the plain node-level material binding instead).
                 export_materials=export_materials,
+                # Opt-in (`bake_opacity_micromaps`): write one `g` per material part
+                # so ObjImporter's `g.name` (Harmonia's opacity_micromaps key) is
+                # unique per material group instead of every sub-mesh sharing `o`.
+                export_material_groups=material_groups,
                 apply_modifiers=True,
                 # Parity with aether::ObjImporter (triangles only) - the
                 # deformation row expansion re-reads this file's faces.
@@ -1544,6 +1549,203 @@ def _export_openpbr_materials(
     return library_path.name
 
 
+def _obj_importer_groups(obj_path: Path) -> list[tuple[str, str]]:
+    """Exact mirror of `aether::ObjImporter::parse`'s sub-mesh grouping: returns
+    `(name, materialName)` per flushed sub-mesh that owns triangles, in file order.
+    `name` is the last `o`/`g` label (initially and for empty labels the file stem);
+    `materialName` is the `usemtl` label in effect (persists across `o`/`g`; "" until
+    the first `usemtl`). Only 3-vertex `f` lines count as faces, like ObjImporter.
+    """
+    groups: list[tuple[str, str]] = []
+    stem = obj_path.stem
+    pending_name = stem
+    material_name = ""
+    face_count = 0
+
+    def flush() -> None:
+        nonlocal face_count
+        if face_count > 0:
+            groups.append((pending_name, material_name))
+            face_count = 0
+
+    with open(obj_path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            stripped = line.strip()
+            if not stripped or stripped[0] == "#":
+                continue
+            head = stripped.split(None, 1)
+            kw = head[0]
+            arg = head[1].strip() if len(head) > 1 else ""
+            if kw == "usemtl":
+                flush()
+                material_name = arg
+            elif kw in ("o", "g"):
+                flush()
+                pending_name = arg or stem
+            elif kw == "f" and len(stripped.split()) == 4:
+                face_count += 1
+    flush()
+    return groups
+
+
+def _bake_opacity_micromaps(
+    scene_path: Path,
+    meshes: list[dict[str, object]],
+    nodes: list[dict[str, object]],
+    material_libraries: list[str],
+    level: int,
+    warnings: list[str],
+) -> None:
+    """Bake opacity micromaps for groups whose resolved material declares
+    `map_geometry_opacity` and write `opacity_micromaps` onto the in-memory
+    `[[mesh]]` dicts (consumed by `_write_scene_toml`).
+
+    Sub-mesh addressing follows Harmonia/SceneLoader exactly:
+      * `opacity_micromaps` keys are ObjImporter `g.name` labels (we export OBJs
+        with `export_material_groups=True` so each material part has its own
+        unique `g` label, and verify baker groups match ObjImporter's split);
+      * a group resolves its material by `usemtl` label in `node.materials`, then
+        its `g` label, then `node.material` (mirrors `resolveSubmeshMaterial`);
+      * material parameters and relative texture paths resolve against the
+        specific library that supplied the material (later libraries override
+        earlier ones, like `MaterialLibrary::load`);
+      * descriptors are grouped per (library, texture) so `source_texture` and
+        `source_material_library` stay exact for `omm_bake.py --check`;
+      * opacity textures `omm_bake` cannot decode (non-PNG, 16-bit, indexed) skip
+        that group with a warning rather than failing the scene export.
+    """
+    try:
+        import omm_bake
+    except ImportError as exc:
+        warnings.append(f"bake_opacity_micromaps: omm_bake module unavailable ({exc}); skipped")
+        return
+
+    # material name -> (parameter table, library directory, library file)
+    mat_entries: dict[str, tuple[dict[str, object], Path, Path]] = {}
+    for lib_rel in material_libraries:
+        lib_path = (scene_path.parent / lib_rel).resolve()
+        if not lib_path.is_file():
+            continue
+        try:
+            lib_mats = omm_bake._load_material_library(lib_path)
+        except (OSError, ValueError) as exc:
+            warnings.append(f"bake_opacity_micromaps: cannot read {lib_rel}: {exc}")
+            continue
+        for mat_name, tbl in lib_mats.items():
+            mat_entries[str(mat_name)] = (tbl, lib_path.parent, lib_path)
+
+    node_for_mesh: dict[str, dict[str, object]] = {}
+    for node in nodes:
+        mesh_ref = node.get("mesh")
+        if isinstance(mesh_ref, str) and mesh_ref not in node_for_mesh:
+            node_for_mesh[mesh_ref] = node
+
+    tex_decodable: dict[str, tuple[bool, str]] = {}
+    for mesh in meshes:
+        mesh_name = str(mesh.get("name", ""))
+        obj_rel = mesh.get("path")
+        if not isinstance(obj_rel, str) or not obj_rel:
+            continue
+        obj_path = (scene_path.parent / obj_rel).resolve()
+        try:
+            obj = omm_bake.parse_obj(obj_path)
+            importer_groups = _obj_importer_groups(obj_path)
+        except (OSError, ValueError) as exc:
+            warnings.append(f"bake_opacity_micromaps: cannot parse OBJ for {mesh_name}: {exc}")
+            continue
+        baker_order = obj.group_order()
+        importer_names = [name for name, _ in importer_groups]
+        if not baker_order or importer_names != baker_order:
+            warnings.append(
+                f"bake_opacity_micromaps: sub-mesh split of mesh '{mesh_name}' does not match "
+                "ObjImporter g.name one-to-one; skipped"
+            )
+            continue
+
+        node_block = node_for_mesh.get(mesh_name, {})
+        gm = node_block.get("materials")
+        gm_dict = gm if isinstance(gm, dict) else {}
+
+        inputs: dict[str, object] = {}
+        # bucket key (library path, texture path) -> (lib_path, texture_path, [groups])
+        buckets: dict[tuple[str, str], tuple[Path, Path, list[str]]] = {}
+        for grp, usemtl_name in importer_groups:
+            if usemtl_name and usemtl_name in gm_dict:
+                mat_name = str(gm_dict[usemtl_name])
+            elif grp in gm_dict:
+                mat_name = str(gm_dict[grp])
+            else:
+                mat_name = str(node_block.get("material", ""))
+            mat_entry = mat_entries.get(mat_name)
+            if mat_entry is None:
+                continue
+            tbl, lib_dir, lib_path = mat_entry
+            tex, scalar = omm_bake._material_opacity(tbl, lib_dir)
+            if tex is None:
+                continue
+            tex_path = Path(tex)
+            tex_key = str(tex_path)
+            if tex_key not in tex_decodable:
+                try:
+                    omm_bake.OpacitySampler.from_png(tex_path)
+                    tex_decodable[tex_key] = (True, "")
+                except (OSError, ValueError) as exc:
+                    tex_decodable[tex_key] = (False, str(exc))
+            ok_tex, err_tex = tex_decodable[tex_key]
+            if not ok_tex:
+                warnings.append(
+                    f"bake_opacity_micromaps: group '{grp}' (material '{mat_name}') skipped: {err_tex}"
+                )
+                continue
+            inputs[grp] = omm_bake.OpacityInput(
+                material=mat_name,
+                texture_path=tex_path,
+                scalar=scalar,
+                level=level,
+                fmt=omm_bake.FORMAT_FOUR_STATE,
+            )
+            bkey = (str(lib_path), tex_key)
+            if bkey not in buckets:
+                buckets[bkey] = (lib_path, tex_path, [])
+            buckets[bkey][2].append(grp)
+
+        if not buckets:
+            continue
+        group_to_desc: dict[str, str] = {}
+        for bucket_idx, (lib_path, tex_path, grp_list) in enumerate(buckets.values()):
+            stem = f"{obj_path.stem}_omm" if bucket_idx == 0 else f"{obj_path.stem}_omm_{bucket_idx}"
+            omm_path = scene_path.parent / f"{stem}.omm"
+            toml_path = scene_path.parent / f"{stem}.micromap.toml"
+            bucket_inputs = {g: inputs[g] for g in grp_list}
+            try:
+                group_bakes = [
+                    omm_bake.bake_group(obj, g, bucket_inputs[g]) for g in grp_list
+                ]
+                omm_text = omm_bake.render_omm(obj_path, group_bakes, bucket_inputs, tex_path)
+                toml_text = omm_bake.render_micromap_toml(
+                    obj_path,
+                    scene_path,
+                    lib_path,
+                    tex_path,
+                    group_bakes,
+                    bucket_inputs,
+                    omm_path.name,
+                    level,
+                    omm_bake.FORMAT_FOUR_STATE,
+                    rel_base=scene_path.parent,
+                )
+                omm_bake._atomic_write_text(omm_path, omm_text)
+                omm_bake._atomic_write_text(toml_path, toml_text)
+            except (OSError, ValueError) as exc:
+                warnings.append(f"bake_opacity_micromaps: baking mesh '{mesh_name}' failed: {exc}")
+                continue
+            for g in grp_list:
+                group_to_desc[g] = toml_path.name
+
+        if group_to_desc:
+            mesh["opacity_micromaps"] = group_to_desc
+
+
 def _write_scene_toml(
     scene_path: Path,
     meshes: list[dict[str, object]],
@@ -2534,6 +2736,25 @@ class AetherSceneExporter(Operator, ExportHelper):
         default=True,
     )
 
+    bake_opacity_micromaps: BoolProperty(
+        name="Bake Opacity Micromaps",
+        description=(
+            "Bake opacity micromaps (tools/omm_bake.py) for OBJ groups whose resolved material has "
+            "map_geometry_opacity and write opacity_micromaps into [[mesh]]. Scenes using them "
+            "require VK_KHR_opacity_micromap; opacity textures must be 8-bit non-indexed PNGs "
+            "(other formats are skipped with a warning)"
+        ),
+        default=False,
+    )
+
+    bake_opacity_micromap_level: IntProperty(
+        name="Opacity Micromap Subdivision Level",
+        description="Subdivision level for baked opacity micromaps (level 2 = 16 microtriangles per base triangle)",
+        default=2,
+        min=0,
+        max=6,
+    )
+
     render_reference: StringProperty(
         name="Render Reference",
         description="Optional render preset reference",
@@ -2757,7 +2978,11 @@ class AetherSceneExporter(Operator, ExportHelper):
                     obj_path = _obj_export_path(export_dir, obj.name, used_names)
                     slots = [m for m in obj.data.materials if m is not None]
                     _export_obj_file(
-                        obj, obj_path, export_materials=len(slots) > 1, flip_uv_v=self.flip_uv_v
+                        obj,
+                        obj_path,
+                        export_materials=len(slots) > 1,
+                        flip_uv_v=self.flip_uv_v,
+                        material_groups=self.bake_opacity_micromaps,
                     )
                     mesh_name = obj_path.stem
                     mesh_block: dict[str, object] = {
@@ -2871,6 +3096,23 @@ class AetherSceneExporter(Operator, ExportHelper):
                     if block is not None:
                         lights.append(block)
 
+        material_libraries = [
+            item.strip() for item in self.material_libraries.split(",") if item.strip()
+        ]
+        # The exported OpenPBR library is referenced with the libraries named in the options.
+        if exported_library and exported_library not in material_libraries:
+            material_libraries.insert(0, exported_library)
+
+        if self.bake_opacity_micromaps:
+            _bake_opacity_micromaps(
+                scene_path,
+                meshes,
+                nodes,
+                material_libraries,
+                int(self.bake_opacity_micromap_level),
+                warnings,
+            )
+
         for warning in warnings:
             print(f"Aether export: {warning}")
             self.report({"WARNING"}, warning)
@@ -2897,12 +3139,6 @@ class AetherSceneExporter(Operator, ExportHelper):
             )
             camera_reference = camera_path.name
 
-        material_libraries = [
-            item.strip() for item in self.material_libraries.split(",") if item.strip()
-        ]
-        # The exported OpenPBR library is referenced with the libraries named in the options.
-        if exported_library and exported_library not in material_libraries:
-            material_libraries.insert(0, exported_library)
         render_reference = self.render_reference.strip() or None
         tonemap_reference = self.tonemap_reference.strip() or None
 

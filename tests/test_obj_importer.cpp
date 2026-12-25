@@ -144,4 +144,42 @@ TEST(ObjImporter, CornerWithoutUsableNormalTakesTheGeometricNormal) {
     EXPECT_EQ(geometric, 1);
 }
 
+TEST(ObjImporter, BlenderMaterialGroupLabelsAreSubmeshNames) {
+    // Exact line layout Blender's wm.obj_export writes with export_material_groups=True:
+    // `g` precedes `usemtl`, and `g <obj>_<mat>` is what Harmonia's opacity_micromaps keys
+    // address (`ommForGroup[g.name]`), while node `materials` bindings use `usemtl`.
+    TemporaryObj multi{"o Cube\n"
+                       "g Cube_Cutout\n"
+                       "usemtl Cutout\n"
+                       "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+                       "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+                       "f 1/1 2/2 3/3\nf 1/1 3/3 4/4\n"
+                       "g Cube_Plain\n"
+                       "usemtl Plain\n"
+                       "v 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\n"
+                       "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+                       "f 5/5 6/6 7/7\nf 5/5 7/7 8/8\n"};
+    const auto multiGroups = aether::ObjImporter::parse(multi.path());
+    ASSERT_TRUE(multiGroups.has_value());
+    ASSERT_EQ(multiGroups->size(), 2U);
+    EXPECT_EQ((*multiGroups)[0].name, "Cube_Cutout");
+    EXPECT_EQ((*multiGroups)[0].materialName, "Cutout");
+    EXPECT_EQ((*multiGroups)[1].name, "Cube_Plain");
+    EXPECT_EQ((*multiGroups)[1].materialName, "Plain");
+    EXPECT_EQ((*multiGroups)[0].mesh.indices.size(), 6U);
+    EXPECT_EQ((*multiGroups)[1].mesh.indices.size(), 6U);
+
+    // Single-slot OBJ with export_materials=False still carries `g` and no `usemtl`:
+    // name is the `g` label and materialName is empty (whole-node material applies).
+    TemporaryObj single{"o Cube\n"
+                        "g Cube_Cutout\n"
+                        "v 0 0 0\nv 1 0 0\nv 1 1 0\n"
+                        "f 1 2 3\n"};
+    const auto singleGroups = aether::ObjImporter::parse(single.path());
+    ASSERT_TRUE(singleGroups.has_value());
+    ASSERT_EQ(singleGroups->size(), 1U);
+    EXPECT_EQ((*singleGroups)[0].name, "Cube_Cutout");
+    EXPECT_TRUE((*singleGroups)[0].materialName.empty());
+}
+
 } // namespace

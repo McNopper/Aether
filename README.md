@@ -1207,7 +1207,11 @@ entry has no micromap and is treated as fully opaque. Harmonia fails the scene l
 lacks `VK_KHR_opacity_micromap` or when a referenced descriptor lacks the group.
 
 The descriptor (`*.micromap.toml`) and its text sidecar (`.omm`) are produced by
-`tools/omm_bake.py`:
+`tools/omm_bake.py`, or directly during scene export by `blender_to_aether`'s `bake_opacity_micromaps`
+option (default off). With that option on, the exporter writes material-group `g` lines, bakes every
+group whose resolved material declares `map_geometry_opacity` (8-bit non-indexed PNG textures are
+baked; other formats are skipped with a warning), writes one descriptor per (material library,
+texture) and writes `opacity_micromaps` into `[[mesh]]` keyed by `g` group names. `tools/omm_bake.py`:
 
 ```toml
 default_subdivision_level = 2
