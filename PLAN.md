@@ -87,7 +87,7 @@ Numbers a change must not regress:
 
 | Measure | Value | What it measures |
 |---------|-------|------------------|
-| `ctest` | 170 of 170 pass (after v1.0.0) | 167 GoogleTest cases of the CPU suite plus the clang-tidy, architecture and dead-code checks |
+| `ctest` | 227 of 227 pass on Windows (measured 2026-12-26); 226/226 executed plus `test_tidy` skipped on WSL Linux without clang-tidy | Full CTest suite (GoogleTest CPU tests plus registered analysis checks) |
 | Line coverage of `src/` | 83.48 % (measured at v0.7.7) | `tools/coverage.py` over the CPU suite; a reference value, no automated threshold |
 | MaterialX converter tests | 17 fixtures pass | 16 golden conversions and one rejection |
 | Blender fixtures | Deterministic export | Repeated runs of `tools/test_scenes.py` for one scene give the same bytes; the committed fixtures in `assets/` are its output (tested with Blender 5.2.3 and 5.3.0, headless) |
@@ -118,6 +118,7 @@ Details of the recent releases are in [RELEASE_NOTES.md](RELEASE_NOTES.md); earl
 
 | Version | Date | Content | Tests |
 |---------|------|---------|-------|
+| v1.2.3-pre-alpha | 2026-12-26 | Per-track animation extrapolation (`extrapolation`: `clamp` default, `loop`, `pingpong`); material-library `[meta]` metadata and per-material `description`; Blender opt-in opacity-micromap baking (`bake_opacity_micromaps`, default off) and `opacity_micromaps` TOML output. Released with the family; slang-math pin `v1.0.0-pre-alpha` | 227 |
 | v1.2.2-pre-alpha | 2026-12-20 | Maintenance: `tools/check_arch.py` vendored at 1.5.2 (gate clean); `device_fault_*.bin` ignored | 215 |
 | v1.2.1-pre-alpha | 2026-12-19 | The by-provenance length migration for the two old-contract assets: `dragon_teapot` `transmission_depth` 0.35 → 35.0 and `openpbr_advanced` 0.60/0.40 → 60.0/40.0 cm. The black dragon is restored to its v1.0.0 look (green-excess +41.2 vs the broken −11.7). The four-view scene package is source-faithful and unchanged (verified against the Adobe `.mtlx` authoring; an over-applied audit sweep was reverted). No v1.2.0 release (CI-only commit `487f8f1`, untagged) | 215 |
 | v1.1.0-pre-alpha | 2026-12-07 | OpenPBR Surface 1.1.2 in name, type, default and unit: lengths in OpenPBR's units, texture keys `map_<OpenPBR input>`, vector inputs, `emission_as_light_source` removed; shared OpenPBR table; Blender add-on 1.7.0 (Blender 5.4+) exports the OpenPBR node; scene downloads as a separate entry: Playground and Bistro TOMLs | 205 |

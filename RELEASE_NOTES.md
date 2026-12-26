@@ -3,6 +3,39 @@
 Notes of each Aether release, newest first. A short history of all releases is in
 [PLAN.md](PLAN.md#release-history); older details are in `git log`.
 
+## Aether v1.2.3-pre-alpha (2026-12-26) — prerelease
+
+Prerelease releasing the three animation, material-metadata and opacity-micromap commits
+that landed on `main` after v1.2.2-pre-alpha, together with the `v1.2.3-pre-alpha` family.
+slang-math stays pinned to tag `v1.0.0-pre-alpha`.
+
+## Changes
+
+- Animation per-track extrapolation (`aed74d4`): `AnimationTrack` gains `Extrapolation`
+  (`Clamp`, `Loop`, `PingPong`) with TOML key `extrapolation` (default `clamp`, existing
+  scenes unchanged); loop wraps `[first, last)`, ping-pong folds over `2*span` turning at the
+  last key, independent of interpolation; strict token validation; single-key tracks stay
+  constant.
+- Material-library `[meta]` metadata and per-material descriptions (`69a98cd`): optional
+  `[meta]` table (schema, version, model, title, description, generator) exposed via
+  `MaterialLibrary::meta()` and never loaded as a material; `MaterialDesc::description` and
+  scene link summary `material_descriptions` into `LinkMeta::materialDescriptions`; Python
+  consumers skip `[meta]` and accept `description` in lockstep.
+- Blender opacity micromap export (`660e9d1`): opt-in `bake_opacity_micromaps` (default off,
+  default exports bit-identical) exports OBJ material groups, bakes groups with resolved
+  `map_geometry_opacity` via `tools/omm_bake.py` and writes `opacity_micromaps` into
+  `[[mesh]]`; `render_micromap_toml` gains `rel_base` for `--check` path resolution;
+  non-decodable opacity sources skip with a reported warning.
+
+## Verification (2026-12-26)
+
+- Windows full `ctest --test-dir build --output-on-failure`: **227/227 passed, 0 failed,
+  0 skipped** (exit 0, 28.34 s, includes `test_tidy` and analysis checks).
+- Linux WSL2 Ubuntu (`g++ 15.2.0`, exact CI Linux configure flags, `-Wall -Wextra -Werror`):
+  clean configure and full build **PASS** (59/59 Ninja steps, **0 warnings**); Linux serial
+  `ctest` **226/226 executed tests passed, 0 failed** (`test_tidy` skipped per its exit-77
+  contract because clang-tidy is absent in WSL).
+
 ## Aether v1.2.2-pre-alpha (2026-12-20) — prerelease
 
 Patch release (maintenance only): `tools/check_arch.py` vendored at the skill's canonical
