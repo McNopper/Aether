@@ -220,12 +220,14 @@ ctest --test-dir build --output-on-failure     # everything registered
 ctest --test-dir build -LE analysis           # tests without the analysis label
 ```
 
-`aether_tests` holds **223 GoogleTest cases**: scene parser, material library, OBJ importer,
-opacity micromap, animation, skinning, morphing, pier-city material checks and a Blender round
-trip. The round-trip test parses the Blender-exported fixture scenes in `assets/` with the real
-parsers and checks the exporter's deformation rows against the importer's vertex order. Two
-`aether-validate` command-line tests (`test_validate_counts_lights` and
-`test_validate_rejects_light_unit_mismatch`) are also registered, without a label.
+`aether_tests` holds **213 GoogleTest cases** across the 8 tracked test sources in `tests/`:
+scene parser, material library, OBJ importer, opacity micromap, animation, skinning, morphing
+and a Blender round trip. The round-trip test parses the Blender-exported fixture scenes in
+`assets/` with the real parsers and checks the exporter's deformation rows against the
+importer's vertex order. Two `aether-validate` command-line tests
+(`test_validate_counts_lights` and `test_validate_rejects_light_unit_mismatch`, using tracked
+fixtures `fixtures/lights.scene.toml` and `fixtures/lights_rejected.scene.toml`) are also
+registered without a label, so `-LE analysis` selects **215** tests.
 
 Three tests can carry the label `analysis`: `test_tidy` is registered whenever Python is found,
 and `test_arch` and `test_dead` are registered only where the check-arch and check-dead skills
@@ -233,13 +235,15 @@ are installed in the user's OpenCode configuration. Each skips itself (exit code
 tool is missing. `tools/check_tidy.py` resolves clang-tidy through Visual Studio (`vswhere`),
 so on Linux without that installation `test_tidy` skips.
 
-Measured on `v1.2.3-pre-alpha` (2026-12-26, in [RELEASE_NOTES.md](RELEASE_NOTES.md) and
-[PLAN.md](PLAN.md#baselines)): Windows full `ctest` **227/227 passed, 0 failed, 0 skipped**
-(includes `test_tidy` and analysis checks); Linux `ctest` **226/226 executed tests passed,
-0 failed**, with `test_tidy` skipped by its exit-77 contract because clang-tidy is not
-installed in that WSL environment. On those runs 227 tests were registered (225 non-`analysis`
-tests plus the `analysis` tests enabled on that machine; with all three `analysis` tests
-registered the total is 228).
+Measured clean-tree counts (2026-12-27, with pier-city local stress files moved out of the
+repository and no `skip-worktree` entries): full Windows `ctest` **217/217 passed, 0 failed,
+0 skipped** (18.91 s; 215 non-`analysis` tests plus `test_tidy` and `test_arch`, 0 warnings build).
+On hosted CI, where per-user skills are not installed and only `test_tidy` carries `analysis`,
+216 tests register (215 on `-LE analysis`): Windows runs `test_tidy` and Linux skips it by its
+exit-77 contract. Historical note: the earlier `v1.2.3-pre-alpha` `227/227` local count included
+10 untracked local pier-city tests and 2 overlay-only CLI tests registered through a local
+`skip-worktree` `tests/CMakeLists.txt`; hosted CI on that release measured **214/214** on Windows
+and **213** executed passed plus `test_tidy` skipped (`out of 214`) on Linux.
 
 The Python tools have their own test scripts; they are not registered with CTest:
 

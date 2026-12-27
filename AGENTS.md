@@ -90,8 +90,11 @@ ctest --test-dir build --output-on-failure
 
 The preset flow is equivalent: `cmake --preset win`, `cmake --build --preset win`,
 `ctest --preset win`. `ctest -LE analysis` runs the tests without the `analysis` label.
-Baseline on v1.2.3-pre-alpha: 227/227 on Windows (0 skipped), 226/226 executed on Linux with
-`test_tidy` skipped (Windows-only `check_tidy.py`); see [Testing](README.md#testing).
+Clean-tree baseline (`tests/CMakeLists.txt` tracked, no `skip-worktree`): 215 non-`analysis`
+tests (213 gtests + 2 `aether-validate` CLI tests) plus `test_tidy` and optional skill-gated
+`test_arch`/`test_dead`; measured **217/217** on Windows here (`test_tidy` and `test_arch`
+enabled, 0 skipped). `test_tidy` skips on Linux (`vswhere` clang-tidy lookup); see
+[Testing](README.md#testing).
 
 ## Checks
 

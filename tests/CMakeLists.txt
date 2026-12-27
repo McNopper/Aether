@@ -73,3 +73,15 @@ target_compile_definitions(aether_tests
 
 include(GoogleTest)
 gtest_discover_tests(aether_tests)
+
+# aether-validate through its real command line: the summary counts the
+# analytic lights of an accepted scene, and a scene the format rejects exits 1
+# (the message itself is pinned by the parser tests).
+add_test(NAME test_validate_counts_lights
+    COMMAND aether-validate "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/lights.scene.toml")
+set_tests_properties(test_validate_counts_lights PROPERTIES
+    PASS_REGULAR_EXPRESSION "scene OK .*4 lights")
+
+add_test(NAME test_validate_rejects_light_unit_mismatch
+    COMMAND aether-validate "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/lights_rejected.scene.toml")
+set_tests_properties(test_validate_rejects_light_unit_mismatch PROPERTIES WILL_FAIL TRUE)
