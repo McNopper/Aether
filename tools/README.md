@@ -1051,6 +1051,7 @@ exit code 0 on success):
 
 ```bash
 python tools/mtlx_to_aether/tests/run_tests.py
+python tools/scene_to_aether/tests/run_tests.py
 python tools/scene_to_aether/tests/test_openpbr_table.py
 python tools/test_obj_transform.py
 python tools/test_obj_bounds.py
@@ -1091,7 +1092,7 @@ portrait aspects, the sourced OpenPBR title-camera numbers, and invalid-aspect r
 script exports an unbound mesh through the real operator and parses both the scene binding and the
 explicit OpenPBR default library.
 
-The OpenPBR material script needs Blender 5.4 or newer and runs no render. Its oracles are the
+The OpenPBR material script needs Blender 5.4 Alpha or newer (never 5.3 or earlier) and runs no render. Its oracles are the
 specification and the node itself: every available socket of the node is an OpenPBR 1.1.2 input of
 the right kind and default; a parameter table built with the node and exported again is the same
 table; 2 cm and 0.35 um are the same physical lengths in a metre scene and in a centimetre scene;

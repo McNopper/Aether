@@ -26,6 +26,9 @@ flowchart LR
   `aether::aether`.
 - Aether never references the renderers. Renderer-aware tooling (such as
   `Harmonia/tools/compare_renders.py`) lives in Harmonia, not here.
+- Current release: **`v1.2.3-pre-alpha`** (`project` version `1.2.3`); `slang_math` pinned to
+  `GIT_TAG v1.0.0-pre-alpha` (`v1.15.2` GoogleTest fallback in `tests/CMakeLists.txt`).
+  Aether is CPU-only, so CI runs `ctest` on Windows and Linux.
 
 ## Where to read
 
@@ -39,64 +42,41 @@ flowchart LR
 ## Assets
 
 `assets/` is the canonical asset tree; the CMake variable `AETHER_ASSETS_DIR` points at it. Files
-are TOML with keys spelled in full words. Material colours are linear Rec.709 unless the material
-library declares otherwise (`colorspace = "lin_rec709_scene"` or `"lin_rec2020_scene"`); the
-renderers convert to the working colour space.
+are TOML with keys spelled in full words. Material colours are linear, in the library's
+`colorspace` (`lin_rec709_scene` default, `lin_rec2020_scene` or `lin_ap1_scene`); Aether records
+them verbatim and the consumer converts to the working colour space.
 
-The material model is **OpenPBR Surface** (Academy Software Foundation), tagged
-`model = "openpbr"`. Parameters use the OpenPBR input names verbatim; OpenPBR's reference
-implementation is MaterialX. A new parameter follows OpenPBR and MaterialX, never a
-renderer-specific convention.
-
-**100 % OpenPBR Surface 1.1.2, in name, type, default and unit.** The parameter reference of the
-specification is the contract (`transmission_depth`, `subsurface_radius`: centimetres;
-`thin_film_thickness`: micrometres; `emission_luminance`: nits). Aether stores every value verbatim
-and has no material parameter key that OpenPBR does not define - a renderer hint does not become a material
-parameter. The library keys `model`, `colorspace` and `description` and the reserved `[meta]` block are
-metadata, not parameters: `description` and `[meta]` are pure agent context (like scene `[meta]`) that
-renderers never read, and `[meta]` is never loaded as a material. A renderer that works in another unit converts when it loads the material, exactly as it
-converts colour spaces. Changing a unit, a default or a name in Aether to match another renderer is
-a defect, not an alignment.
-
-A scene section `[haze]` describes a medium between the camera and the scene: `density`, the
-extinction per metre at height zero, and `height`, the height at which it has fallen to 1/e.
-Aether validates the two keys together (one without the other, a negative density or a height
-below or equal to zero is rejected) and hands them to the consumer; `Harmonia/shaders/haze.slang`
-models the medium in both renderers.
-
-A `[[light]]` entry is an analytic emitter: `type` (`point`, `spot`, `rect`, `directional`), the
-placement keys of the camera block, a linear `color` with its `color_space`, and a photometric
-`intensity` in a `unit` that follows the type (candela or lumen, nit, lux). Local -Z is the
-emission axis. Aether validates every value: an unknown type or unit, a unit that does not fit the
-type, a negative, zero or non-finite intensity and a key of another type are errors that name the
-light. The environment stays in `[render]`; there is no sky light type. The Blender exporter's
-conversion from radiant watts is derived in [tools/README.md](tools/README.md#lights).
+- **OpenPBR Surface 1.1.2 verbatim — name, type, default and unit.** Units: `transmission_depth`
+  and `subsurface_radius` in centimetres, `thin_film_thickness` in micrometres (0.5 µm default),
+  `emission_luminance` in nits. Never add renderer-specific material keys or change a unit/name
+  to match a renderer (18 `map_*` texture keys plus 4 separate vector keys `geometry_normal`,
+  `geometry_tangent`, `geometry_coat_normal`, `geometry_coat_tangent` — vector keys are not map
+  aliases, and `map_specular_roughness` / `map_base_metalness` are real slots Harmonia binds,
+  not ignored keys). `model`, `colorspace`, `description` and `[meta]` are metadata (`[meta]` is
+  never a material). Full parameter tables: [Material libraries](README.md#material-libraries).
+- **Distance haze (`[haze]`)** is scene transport, not postfx: `density` and `height` must be
+  given together (non-negative finite density, positive finite height). Details:
+  [Settings sections](README.md#settings-sections).
+- **Analytic lights (`[[light]]`)**: `point`/`spot`/`rect`/`directional`, local -Z emission
+  axis, unit matched to type (candela/lumen, nit, lux), strict whole-light validation with named
+  errors (no sky light type; sky stays in `[render]`). Schema:
+  [Analytic lights](README.md#analytic-lights); Blender watts conversion:
+  [tools/README.md](tools/README.md#lights).
 
 
 ### FetchContent asset trap (it bites every asset edit)
 
-Hyperion and Theia do **not** read assets from this working tree. They read their own FetchContent
-copy at `<Renderer>/build/_deps/aether-src/assets/`.
-
-Editing `assets/` in this working tree has **no effect on a render** unless one of the following is
-done:
-
-- edit the copy under `<Renderer>/build/_deps/aether-src/assets/` directly, or
-- configure the renderer with `-DFETCHCONTENT_SOURCE_DIR_AETHER=<path to the Aether checkout>`, so
-  that `aether-src` points at the working tree, or
-- copy the edited file into the `_deps` copy before rendering.
-
-Symptom when this is forgotten: two "different" renders give **byte-identical metrics**.
+Hyperion and Theia read their FetchContent copy at `<Renderer>/build/_deps/aether-src/assets/`,
+not this working tree, unless configured with `-DFETCHCONTENT_SOURCE_DIR_AETHER=<path>` (or given
+the edit in `_deps`). Symptom when forgotten: two "different" renders give **byte-identical
+metrics**. Details: [Using Aether from another project](README.md#using-aether-from-another-project).
 
 ### Render presets & sample counts (the low-spp reference trap)
 
-Path-traced references are clean only at a high sample count. The image-based-lighting scenes
-(`openpbr_*`, `shaderball_*`, `dragon_teapot`) reference meadow and relax presets of 64 to 256
-samples per pixel; `preview.render.toml` is a fast 64-sample preset without image-based lighting.
-
-Comparing a converged Theia image against a low-sample image-based-lighting reference measures
-Monte-Carlo **noise**, not a real discrepancy. For such a comparison the Hyperion reference is
-rendered at a high sample count (`hyperion --spp 256`) before any conclusion is drawn.
+IBL scenes (`openpbr_*`, `shaderball_*`, `dragon_teapot`) use 64–256 spp presets, so render the
+Hyperion reference at `--spp 256` for parity comparisons — a low-spp reference measures Monte-Carlo
+**noise**, never scene truth. Presets: [Preset references](README.md#preset-references) and
+[Example scenes](README.md#example-scenes).
 
 ## Build & test
 
@@ -109,49 +89,43 @@ ctest --test-dir build --output-on-failure
 ```
 
 The preset flow is equivalent: `cmake --preset win`, `cmake --build --preset win`,
-`ctest --preset win`. `ctest -LE analysis` runs the unit tests only.
+`ctest --preset win`. `ctest -LE analysis` runs the tests without the `analysis` label.
+Baseline on v1.2.3-pre-alpha: 227/227 on Windows (0 skipped), 226/226 executed on Linux with
+`test_tidy` skipped (Windows-only `check_tidy.py`); see [Testing](README.md#testing).
 
 ## Checks
 
 | Check | Command |
 |-------|---------|
-| Tests | `ctest --test-dir build --output-on-failure` |
-| clang-tidy | `python tools/check_tidy.py` |
+| clang-tidy | `python tools/check_tidy.py` (ctest `test_tidy`) |
 | Architecture contract | `python tools/check_arch.py` (the rules in [ARCHITECTURE.md](ARCHITECTURE.md)) |
-| Dead code | `python tools/check_dead.py --family ..` |
-| Lint (the same checks as CI) | clang-format 22.1.3, cppcheck, `ruff check tools/`, bandit |
+| Dead code | `python tools/check_dead.py --family ..` (`--family` rescues cross-repo consumers) |
+| Lint (same as CI) | clang-format **22.1.3** (CI-pinned), cppcheck (`error` severity fails), ruff, bandit, actionlint, yamllint |
 
-All CI jobs are blocking: lint, build and test on Windows and Linux, and coverage. Details and the
-local commands: [README.md](README.md#testing) and [tools/README.md](tools/README.md#repository-checks).
+All CI jobs are blocking: lint, build and test on Windows and Linux, and coverage. Local commands:
+[README: Testing](README.md#testing) and [tools/README.md](tools/README.md#repository-checks).
+Markdown links and backticked file paths must resolve (`docs-refs` with `.check-docs-refs.toml`).
 
 ## Scene validation loop: `aether-validate`
 
-After an edit of a scene file, build and run the validator instead of checking the TOML by hand.
-It is a thin wrapper over `aether::SceneParser::parse`; a green summary means "the library accepts
-this scene".
-
-```powershell
-cmake --build build --target aether-validate
-build\aether-validate.exe assets\<name>.scene.toml     # summary line
-build\aether-validate.exe <scene.toml> --tree          # plus the node hierarchy
-build\aether-validate.exe <scene.toml> --all           # plus every resolved instance
-```
-
-Exit codes: **0** accepted; **1** rejected (the `✘` line quotes the library's error verbatim and
-names the offending node or track — fix exactly that); **2** usage problem (missing or unknown
-argument, file not found). The validator reads the scene file only; it does not open OBJ files or
-material libraries.
+After editing a scene file, run `build\aether-validate.exe <scene.toml>` (target `aether-validate`)
+instead of checking TOML by hand: exit 0 accepted, 1 rejected (prints the library's exact error),
+2 usage error. It reads the scene TOML only (not OBJ or material files). Flags and output:
+[Checking a scene file](README.md#checking-a-scene-file).
 
 ## Conventions
 
-- Commit per repository, but do **not** push unless asked.
+- Commit per repository, but do **not** push unless asked. Release order: slang-math → Aether →
+  Harmonia → Hyperion and Theia; annotated tags pushed with commits; GitHub Release published as
+  a prerelease only after hosted `Build` CI passes on `windows-latest` and `ubuntu-26.04` on the
+  exact release commit ([PLAN.md, Release rules](PLAN.md#release-rules)).
 - A change is done when the tests pass and the build is warning-clean (warnings are errors; a
   warning is fixed at its cause, never silenced). A release additionally passes `verify-full`.
-- Defects are fixed in the code that owns them as soon as they are known.
+- Defects are fixed in the code that owns them as soon as they are known; no per-scene hacks.
 - OBJ winding must be outward-facing (counter-clockwise seen from outside); inward winding renders
-  black (Hyperion derives emissive-triangle normals from winding).
-- A sub-mesh keeps both its `o`/`g` name and its `usemtl` name; a scene's `materials` keys may use
-  either. The Blender exporter emits a binding only for materials that exported faces use.
+  black (Hyperion derives emissive-triangle normals from winding). A sub-mesh keeps both `o`/`g`
+  and `usemtl` names ([Instances and material bindings](README.md#instances-and-material-bindings)).
 - Includes go only from `aether/format` to `aether/types`, along the declared edge, without cycles.
 - Markdown follows the code: backticked file paths and relative links in `*.md` files must exist
-  (the `check-docs-refs` skill script, configured by `.check-docs-refs.toml`).
+  (`check-docs-refs`, configured by `.check-docs-refs.toml`). Full rules:
+  [Conventions](README.md#conventions).

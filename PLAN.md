@@ -10,14 +10,12 @@ a finished feature is described in the [README](README.md), and its release is r
 
 ### What is not done
 
-| Item | State |
-|------|-------|
-| OpenPBR Surface 1.2 | Aether conforms to OpenPBR Surface 1.1.2. The 1.2 minor specification is a separate track that has not started; versions older than 1.1.2 are not supported. Parameter naming follows OpenPBR and MaterialX |
-| Reusable and animated-subtree-only scene evaluation | In progress (approved 2026-11-27). Done: reusable output storage — every evaluation entry point has an overload with a trailing `SceneDesc& out` (`SceneAnimator::evaluate(scene, seconds, out)`), the two-argument forms are compatibility wrappers, and the result is proved identical for flat instances, node hierarchies, skins, morphs and animation-free scenes. On the local stress scene (31,297 nodes) one evaluation went from 79 ms and 829,138 allocations to 45 ms and 142,164 allocations, the bound camera from 63 ms to 29 ms. Open: re-compound only the affected node subtrees (the remaining cost is the full node resolution on every tick: its node-index map, its cycle check and every instance slot) and the renderer integration. The evaluator and its tests are scene-independent: no production-scene names, hard-coded object counts or camera paths |
-| MaterialX OpenPBR node-graph conversion | Implemented, CPU verification complete | Graph resolver, UDIM normalization, per-tile manifests, duplicate handling and texture baking are implemented. Base tests: 17 passed; graph tests: 96 checks in 25 tests plus 3 caught negative controls; official v4 conversion: 54/54 documents, 68 variants and 0 unsupported inputs. The independent library validator now shares all 16 slots and accepts v4: 154 texture references, 147 unique files, 0 problems; `aether-validate` accepts all 68 material bindings. Aether/Harmonia accept 16 map slots, including coat, transmission, subsurface, emission luminance and fuzz. OpenPBR GPU image verification is in progress |
-| Analytic scene-light round-trip | Implemented, CPU verification complete | Aether schema, Blender exporter and Harmonia loader pass 203 Aether and 171 Harmonia CPU tests. The 683 mismatch, rect roll and world-space area sizes are fixed. Analytic NEE is connected to Hyperion and Theia GI; GPU image and Vulkan validation are pending |
-| Thin-lens camera fields | Implemented, GPU verification pending | Aether accepts lens radius/focus distance, the Blender exporter converts DOF, and CameraAssembly carries both values into CameraData. Theia raster/GI now share a per-pixel lens ray; Hyperion already samples the lens. Pinhole output is unchanged by construction. The `dof` scene is ready for both-renderer comparison |
-| Blender camera sensor fit | Fixed; focused CPU verification complete (`tools/test_blender_camera.py`) | The exporter copied `angle_y` even for `HORIZONTAL` fit; the OpenPBR title exported 57.71° instead of 44.9073° at 16:9. `camera_vertical_fov` now applies horizontal/vertical/Auto fit and pixel-aspect-corrected frame aspect. `test_blender_camera.py` passes 12 checks; OpenPBR re-render is pending |
+| Item | State | Notes |
+|------|-------|-------|
+| OpenPBR Surface 1.2 | Not started (separate track) | Aether conforms to OpenPBR Surface 1.1.2. The 1.2 minor specification is a separate track that has not started; versions older than 1.1.2 are not supported. Parameter naming follows OpenPBR and MaterialX |
+| Reusable and animated-subtree-only scene evaluation | In progress (approved 2026-11-27) | Done: reusable output storage — every evaluation entry point has an overload with a trailing `SceneDesc& out` (`SceneAnimator::evaluate(scene, seconds, out)`), the two-argument forms are compatibility wrappers, and the result is proved identical for flat instances, node hierarchies, skins, morphs and animation-free scenes. On the local stress scene (31,297 nodes) one evaluation went from 79 ms and 829,138 allocations to 45 ms and 142,164 allocations, the bound camera from 63 ms to 29 ms. Open: re-compound only the affected node subtrees (the remaining cost is the full node resolution on every tick: its node-index map, its cycle check and every instance slot) and the renderer integration. The evaluator and its tests are scene-independent: no production-scene names, hard-coded object counts or camera paths |
+| MaterialX OpenPBR node-graph conversion | Implemented, CPU verification complete | Graph resolver, UDIM normalization, per-tile manifests, duplicate handling and texture baking are implemented. Base tests: 17 passed; graph tests: 96 checks in 25 tests plus 3 caught negative controls; official v4 conversion: 54/54 documents, 68 variants and 0 unsupported inputs. The independent library validator now shares the OpenPBR `map_*` slots and accepts v4: 154 texture references, 147 unique files, 0 problems; `aether-validate` accepts all 68 material bindings. Aether/Harmonia accept the OpenPBR `map_*` slots (18 keys), including coat, transmission, subsurface, emission luminance and fuzz. OpenPBR GPU image verification is in progress |
+| Blender camera sensor fit | Fixed (`tools/test_blender_camera.py` 12/12 checks) | The exporter copied `angle_y` even for `HORIZONTAL` fit; the OpenPBR title exported 57.71° instead of 44.9073° at 16:9. `camera_vertical_fov` now applies horizontal/vertical/Auto fit and pixel-aspect-corrected frame aspect. `test_blender_camera.py` passes 12 checks; OpenPBR title scenes re-rendered in downstream baselines and v1.2.3 galleries |
 | High-precision texture sources | Implemented, final package verification pending | Harmonia preserves unconverted 16-bit data as RGBA16 and uses half-float for converted/float sources; focused GPU readback tests pass. The baker keeps exact 8-bit-grid outputs compact and writes non-grid scalar/ORM content as independently decoded RGB16 PNG; graph suite: 96 checks in 25 tests plus 3 caught negative controls. Official v4 preserves 94/98 established derived names, changes four libraries, and identifies six high-precision package inputs. The resumable final packager preserves those six instead of BC7-quantizing them |
 | `map_orm` | Stays as is (owner, 2026-12-06) | `map_orm` is the one texture key not named after one OpenPBR input (G is `specular_roughness`, B is `base_metalness`). The per-input maps `map_specular_roughness` and `map_base_metalness` exist since v1.1.0; whether the packed key gives way to them is a question for a later release |
 | Exporter fixtures on Blender 5.4 | Tested, not regenerated | The seven committed fixture scenes were exported by `blender_to_aether` 1.6.0 with Blender 5.2.3 and 5.3.0 and record that generator. On Blender 5.4.0 Alpha with 1.7.0 all eleven scenes of `test_scenes.py` export and validate; the committed ones differ only in the generator token and, for six, in the default-material binding that a later 1.6.0 export introduced. Regenerating them is not done |
@@ -45,8 +43,6 @@ File format:
 - Opacity micromaps are addressed by the `o`/`g` name of a sub-mesh and need
   `VK_KHR_opacity_micromap`; Harmonia fails the scene load when the device lacks it (there is no
   opaque fallback).
-- Harmonia uploads all 16 material texture slots. `map_specular_roughness` and `map_base_metalness` are parsed
-  and recorded only; MaterialX conversion packs them into `map_orm`.
 
 Blender exporter (details in [tools/README.md](tools/README.md#blender-scene-exporter-blender_to_aether)):
 
@@ -62,11 +58,6 @@ Blender exporter (details in [tools/README.md](tools/README.md#blender-scene-exp
 - Geometry is exported unscaled and Aether scenes are in metres. The exporter inspects the scene's
   unit system and scale length, but its warning is added after the warnings have been reported, so
   a scene in imperial units or with a scale length other than 1 exports without a notice.
-
-MaterialX converter (details in [tools/README.md](tools/README.md#materialx-to-toml-converter-mtlx_to_aether)):
-
-- `thin_film_thickness` is copied as written. The MaterialX examples carry 0.42 (Pearl) and 0.5
-  (Soap_Bubble); OpenPBR's default of 0.5 corresponds to Aether's default of 500 nanometres.
 
 Opacity-micromap baker (details in [tools/README.md](tools/README.md#opacity-micromap-baker-omm_bakepy)):
 
@@ -105,11 +96,14 @@ is not an accepted resolution.
 
 ## Release rules
 
-- Releases follow the dependency direction: slang-math → **Aether** → Harmonia → Theia and
-  Hyperion. Downstream repositories bump their FetchContent pins in their own release commits.
-- Tags are pushed to GitHub. After a local tag, `git ls-remote --tags origin` must match
-  `git tag -l`.
-- Work is committed per repository; a push happens only on explicit request.
+- Releases follow the dependency direction: slang-math → **Aether** → Harmonia → Hyperion and
+  Theia. Downstream repositories bump their `FetchContent` `GIT_TAG` pins in their own release commits.
+- Annotated tags are pushed to GitHub together with the release commits. After pushing,
+  `git ls-remote --tags origin` must match `git tag -l`.
+- Work is committed per repository; a push happens only on explicit request. GitHub Releases are
+  published as **prereleases only after hosted `Build` CI passes on both `windows-latest` and
+  `ubuntu-26.04` on the exact release commit** (Aether's `build.yml` triggers on branch pushes,
+  pull requests and manual dispatch — tag pushes alone do not run it).
 
 ## Release history
 

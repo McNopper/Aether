@@ -53,6 +53,11 @@ Dependencies point one way: slang-math → Aether → Harmonia → Theia and Hyp
 on slang-math only and never references a renderer. Code that needs to know about a renderer, such
 as the render-comparison tools, lives in Harmonia.
 
+The current released version is **`v1.2.3-pre-alpha`** (`project(aether VERSION 1.2.3 LANGUAGES CXX)`,
+tag `v1.2.3-pre-alpha` on commit `02311fd`). `slang_math` is pinned to `GIT_TAG v1.0.0-pre-alpha`
+in `CMakeLists.txt`; GoogleTest is taken from `find_package(GTest)` when found and otherwise
+fetched at tag `v1.15.2` (`tests/CMakeLists.txt`).
+
 | Document | Content |
 |----------|---------|
 | `README.md` (this file) | Overview, build, tests, the file-format reference, conventions |
@@ -211,19 +216,30 @@ exist when the generator is Ninja or Makefiles and the compiler is Clang or GCC.
 The unit tests need no GPU and no Blender:
 
 ```bash
-ctest --test-dir build --output-on-failure     # everything
-ctest --test-dir build -LE analysis           # unit tests only
+ctest --test-dir build --output-on-failure     # everything registered
+ctest --test-dir build -LE analysis           # tests without the analysis label
 ```
 
-`aether_tests` holds 167 GoogleTest cases: scene parser, material library, OBJ importer, opacity
-micromap, animation, skinning, morphing and a Blender round trip. The round-trip test parses the
-Blender-exported fixture scenes in `assets/` with the real parsers and checks the exporter's
-deformation rows against the importer's vertex order.
+`aether_tests` holds **223 GoogleTest cases**: scene parser, material library, OBJ importer,
+opacity micromap, animation, skinning, morphing, pier-city material checks and a Blender round
+trip. The round-trip test parses the Blender-exported fixture scenes in `assets/` with the real
+parsers and checks the exporter's deformation rows against the importer's vertex order. Two
+`aether-validate` command-line tests (`test_validate_counts_lights` and
+`test_validate_rejects_light_unit_mismatch`) are also registered, without a label.
 
-Three tests carry the label `analysis`: `test_tidy` is registered whenever Python is found, and
-`test_arch` and `test_dead` are registered only where the check-arch and check-dead skills are
-installed in the user's OpenCode configuration. Each skips itself (exit code 77) when its tool is
-missing.
+Three tests can carry the label `analysis`: `test_tidy` is registered whenever Python is found,
+and `test_arch` and `test_dead` are registered only where the check-arch and check-dead skills
+are installed in the user's OpenCode configuration. Each skips itself (exit code 77) when its
+tool is missing. `tools/check_tidy.py` resolves clang-tidy through Visual Studio (`vswhere`),
+so on Linux without that installation `test_tidy` skips.
+
+Measured on `v1.2.3-pre-alpha` (2026-12-26, in [RELEASE_NOTES.md](RELEASE_NOTES.md) and
+[PLAN.md](PLAN.md#baselines)): Windows full `ctest` **227/227 passed, 0 failed, 0 skipped**
+(includes `test_tidy` and analysis checks); Linux `ctest` **226/226 executed tests passed,
+0 failed**, with `test_tidy` skipped by its exit-77 contract because clang-tidy is not
+installed in that WSL environment. On those runs 227 tests were registered (225 non-`analysis`
+tests plus the `analysis` tests enabled on that machine; with all three `analysis` tests
+registered the total is 228).
 
 The Python tools have their own test scripts; they are not registered with CTest:
 
@@ -236,6 +252,12 @@ python tools/test_obj_transform.py
 python tools/test_obj_bounds.py
 python tools/test_omm_bake.py
 ```
+
+More self-contained Python tests (including `test_openpbr_table.py`) and the headless-Blender
+exporter test commands are listed in
+[tools/README.md, Python tests](tools/README.md#python-tests), alongside the `Tests` subsections
+of each tool page. Blender-based tests and new exporter fixture exports use **Blender 5.4 Alpha
+or newer**.
 
 ### Static analysis
 
@@ -420,8 +442,12 @@ node binding, skins, morph targets, animation tracks, analytic lights.
 | `file` in `[data]` of a micromap descriptor | Aether, at parse time | The descriptor's directory |
 | `material_libraries`, mesh `path`, `environment_map`, `opacity_micromaps`, texture paths | The consumer | Aether records them exactly as written |
 
-Harmonia's scene loader uses an absolute path as it is, looks for a relative path in the scene
-file's directory first and then in the assets directory.
+Harmonia's scene loader uses an absolute path as it is. For non-texture asset paths it checks the
+scene file's directory first (when the file exists there) and otherwise uses the assets directory.
+For a relative **texture** path declared in a material library it checks, in order: the declaring
+library's directory (when `<libraryDir>/<texturePath>` exists there), then the scene file's
+directory (when it exists there), then the assets directory (`MaterialLibrary.cpp` `toRef` and
+`Harmonia/src/harmonia/scene/SceneLoader.cpp` `resolveAsset`).
 
 ### Settings sections
 
@@ -1030,15 +1056,15 @@ consumer converts to the working colour space.
 
 Every material parameter is an OpenPBR Surface 1.1.2 input with its OpenPBR name, type, default and
 unit; the tables below list them. Lengths are OpenPBR's: `subsurface_radius` and `transmission_depth`
-in centimetres, `thin_film_thickness` in micrometres, each a world-space distance that the scale of an
-object's transform does not change. Aether stores these values verbatim and converts nothing here
+in centimetres (world-space distances that object-transform scale does not change) and
+`thin_film_thickness` in micrometres. Aether stores these values verbatim and converts nothing here
 either; a renderer that works in metres converts when it loads the material. There is no
 renderer-specific material parameter.
 
 A library with textures is built on these conventions of the renderers:
 
-- A texture path is resolved like a path of the scene: against the scene file's directory first,
-  then against the assets directory.
+- Texture paths are recorded as written and resolved by the consumer (Harmonia's search order:
+  [How relative paths resolve](#how-relative-paths-resolve)).
 - `v = 0` is the first row of an image file, and nothing flips the image. Blender unwraps a face
   with `v = 0` at the bottom, so a picture on such a face is vertically mirrored in a render; see
   [tools/README.md](tools/README.md#blender-scene-exporter-blender_to_aether).
@@ -1081,7 +1107,7 @@ Scalar parameters (numbers):
 
 Colour parameters (arrays of three numbers):
 
-| Key | Default | Converted with the material's colour space |
+| Key | Default | Consumer converts with material's colour space |
 |-----|---------|---------------------------------------------|
 | `base_color` | [0.8, 0.8, 0.8] | Yes |
 | `specular_color` | [1, 1, 1] | Yes |
@@ -1106,12 +1132,25 @@ power distribution. Instead BSDF hits carry its textured emission at every path 
 untextured emitters retain NEE. This is unbiased (and usually noisier) and never emits from black
 texels through a constant proxy.
 
-Texture maps. Each key is a file path; a key with the suffix `_colorspace` declares the colour
-space of that map. The parser also accepts the OpenPBR vector inputs `geometry_normal`,
-`geometry_coat_normal`, `geometry_tangent` and `geometry_coat_tangent` as aliases of the four
-corresponding keys.
+Vector parameters (3-number arrays, `[x, y, z]`): the four OpenPBR vector3 inputs
+(`vectorSetters` in `MaterialKwTables.hpp`), stored verbatim as data and never colour-converted
+(`MaterialLibrary.cpp` passes them straight to `GpuMaterial`). Their default, the zero vector,
+leaves the geometry's own normal and the texture-coordinate tangent; an authored normal replaces
+the shading normal and an authored tangent starts the anisotropy frame.
 
-| Key | Aliased by the OpenPBR input | Default colour space |
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `geometry_normal` | `[0, 0, 0]` | World-space normal vector input |
+| `geometry_tangent` | `[0, 0, 0]` | World-space tangent vector input |
+| `geometry_coat_normal` | `[0, 0, 0]` | World-space coat normal vector input |
+| `geometry_coat_tangent` | `[0, 0, 0]` | World-space coat tangent vector input |
+
+Texture maps. Each key is a file path; a key with the suffix `_colorspace` declares the colour
+space of that map. There are 18 `map_*` keys (`texturePathSetters` in `MaterialKwTables.hpp`):
+`map_` plus the OpenPBR input name, with `map_orm` the one packed exception. The vector keys
+above are separate keys, not texture-path aliases.
+
+| Key | OpenPBR input | Default colour space |
 |-----|------------------------------|----------------------|
 | `map_base_color` | | `srgb_rec709_scene` |
 | `map_geometry_normal` | `geometry_normal` | `data` |
@@ -1143,9 +1182,11 @@ corresponding keys.
   must have the same primaries as the material's `colorspace` (an sRGB encoding with Rec.709
   primaries matches `lin_rec709_scene`). A material that mixes them is skipped with a warning.
   Data maps carry no primaries and are exempt.
-- Texture paths are recorded as written. Harmonia resolves them like the scene's asset paths.
-- Harmonia uploads all 16 map slots listed above. `map_specular_roughness` and `map_base_metalness` are parsed and
-  recorded only; the MaterialX converter packs those inputs into `map_orm`.
+- Harmonia loads and binds all 18 map slots listed above (`SceneLoader` slots 0–17). The shared
+  shader `Harmonia/shaders/surface.slang` applies all 18 on ray-traced paths: `map_specular_roughness` and
+  `map_base_metalness` replace the roughness and metalness of `map_orm` when bound after it.
+  `map_orm` is the packed alternative (roughness in G, metalness in B), not a replacement for
+  the per-input maps.
 - Without `map_geometry_tangent`, the anisotropy follows the u direction of the texture coordinates, the
   default of OpenPBR's reference implementation (`geometry_tangent` is bound to the tangent of the
   geometry). A tangent map stores a direction `(x, y)` in the plane of the texture coordinates,
@@ -1314,8 +1355,11 @@ image-based-lighting comparison, the Hyperion reference is rendered at a high sa
   passes `verify-full`.
 - OBJ triangles are wound outward (counter-clockwise seen from outside). Inward winding renders
   black, because Hyperion derives the normal of an emissive triangle from its winding.
-- Work is committed per repository; a push happens only on request. Release rules are in
-  [PLAN.md](PLAN.md).
+- Work is committed per repository; a push happens only on request. Releases follow the
+  dependency order slang-math → Aether → Harmonia → Hyperion and Theia. Tags are annotated and
+  pushed with their commits; a GitHub Release is published as a prerelease only after hosted
+  `Build` CI passes on both `windows-latest` and `ubuntu-26.04` on the exact release commit.
+  Release rules are in [PLAN.md](PLAN.md#release-rules).
 - Documentation follows the code: a relative link or a backticked file path in a Markdown file
   must point to an existing file. The `check-docs-refs` script verifies this with the settings in
   `.check-docs-refs.toml`; it is run by hand and is not part of CI.
