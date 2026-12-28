@@ -240,7 +240,7 @@ repository and no `skip-worktree` entries): full Windows `ctest` **217/217 passe
 0 skipped** (18.91 s; 215 non-`analysis` tests plus `test_tidy` and `test_arch`, 0 warnings build).
 On hosted CI, where per-user skills are not installed and only `test_tidy` carries `analysis`,
 216 tests register (215 on `-LE analysis`): Windows runs `test_tidy` and Linux skips it by its
-exit-77 contract. Historical note: the earlier `v1.2.3-pre-alpha` `227/227` local count included
+exit-77 contract. Historical note: the earlier `v1.2.3-pre-alpha` 227/227 local count included
 10 untracked local pier-city tests and 2 overlay-only CLI tests registered through a local
 `skip-worktree` `tests/CMakeLists.txt`; hosted CI on that release measured **214/214** on Windows
 and **213** executed passed plus `test_tidy` skipped (`out of 214`) on Linux.
