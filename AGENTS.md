@@ -26,7 +26,7 @@ flowchart LR
   `aether::aether`.
 - Aether never references the renderers. Renderer-aware tooling (such as
   `Harmonia/tools/compare_renders.py`) lives in Harmonia, not here.
-- Current release: **`v1.2.3-pre-alpha`** (`project` version `1.2.3`); `slang_math` pinned to
+- Current release: **`v1.3.0-pre-alpha`** (`project` version `1.3.0`); `slang_math` pinned to
   `GIT_TAG v1.0.0-pre-alpha` (`v1.15.2` GoogleTest fallback in `tests/CMakeLists.txt`).
   Aether is CPU-only, so CI runs `ctest` on Windows and Linux.
 

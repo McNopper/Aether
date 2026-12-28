@@ -3,6 +3,45 @@
 Notes of each Aether release, newest first. A short history of all releases is in
 [PLAN.md](PLAN.md#release-history); older details are in `git log`.
 
+## Aether v1.3.0-pre-alpha (2026-12-28) — prerelease
+
+Minor prerelease with the `v1.3.0-pre-alpha` family (`project` version `1.3.0`). Aether library
+behavior is unchanged from `v1.2.3-pre-alpha`; this minor family release carries Harmonia's
+GPU memory-footprint reductions and non-crash budget management, and Aether ships documentation
+consolidation, removal of the local pier-city test overlay from the repository, and two
+additional tracked CLI tests. `slang_math` stays pinned to `v1.0.0-pre-alpha`.
+
+## Changes
+
+- Removed the local-only pier-city stress-test files from the repository working tree to
+  `C:\Temp\Pathtracing\external_aether_overlays\pier_city_20261227` (776 files, SHA-256 verified
+  byte-identical before and after the move). Cleared `skip-worktree` on `tests/CMakeLists.txt`
+  and removed all pier-city lines from `.git/info/exclude`. Tracked CMake files never reference
+  pier-city sources.
+- Added two general `aether-validate` command-line tests (`test_validate_counts_lights` and
+  `test_validate_rejects_light_unit_mismatch`) to tracked `tests/CMakeLists.txt` using tracked
+  fixtures `tests/fixtures/lights.scene.toml` and `tests/fixtures/lights_rejected.scene.toml`.
+- Documentation consolidation (commit `f82cd56` plus test-count corrections): deduplicated
+  `AGENTS.md` against `README.md` with verified anchors, corrected `map_*` slot count (18) and
+  separate vector inputs, canonical path precedence, colorspace `lin_ap1_scene`, and clean-tree
+  test counts. Fixed a broken 2/3-column `What is not done` table and removed stale completed
+  rows from `PLAN.md`.
+
+## Verification
+
+- Clean local Windows `ctest` (no `skip-worktree` overlays): **217/217 passed, 0 failed, 0 skipped**
+  (18.91 s; `test_tidy` and `test_arch` enabled); local WSL Linux `ctest`: 100% tests passed, 0 tests failed out of 216
+  with `test_tidy` skipped by its exit-77 contract (`vswhere` clang-tidy lookup).
+- Hosted CI shape note: CI registers `test_tidy` only for `analysis` (216 tests); v1.2.3 hosted CI
+  before adding the 2 CLI tests measured 214/214 on Windows and `213` executed + `test_tidy` skip
+  on Linux. Prior v1.2.3 `227` local figure included the now-removed local pier-city overlay.
+- WSL Linux CI legs: All four repos verified on WSL Linux from clean index exports on CI Vulkan SDK `1.4.370.0` (Slang `2026.23.1`): Harmonia (build `rc=0` with 0 non-minizip warnings, `cppcheck` CI errors/warnings `0`/`0`, `ruff` CI exit `0`); Hyperion (build `rc=0` with 0 non-minizip warnings, `cppcheck` CI errors/warnings `0`/`0`, `ruff` CI exit `0`); Theia (build `rc=0` with 0 non-minizip warnings, `cppcheck` CI errors/warnings `0`/`0`, `ruff` CI exit `0`); Aether (clean build (0 warnings), `cppcheck` CI errors/warnings `0`/`0`, `ruff` CI exit `0`, `ctest` 100% tests passed, 0 tests failed out of 216 (0.8s) (`test_tidy` skipped per exit-77 contract)).
+- Static/lint: `format-check`/`clang-format` 22.1.3 CI-exact on src, include and tests, CMake
+  `cppcheck` target, clean-export `ruff` and `bandit`, `actionlint`, `yamllint -d relaxed` on LF
+  copies, `docs-refs --strict` (0 findings, 0 warnings) — all pass.
+- GitHub Release for this tag is published as a prerelease only after hosted `Build` CI passes
+  on both `windows-latest` and `ubuntu-26.04` on the exact release commit.
+
 ## Aether v1.2.3-pre-alpha (2026-12-26) — prerelease
 
 Prerelease releasing the three animation, material-metadata and opacity-micromap commits

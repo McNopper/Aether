@@ -53,8 +53,8 @@ Dependencies point one way: slang-math → Aether → Harmonia → Theia and Hyp
 on slang-math only and never references a renderer. Code that needs to know about a renderer, such
 as the render-comparison tools, lives in Harmonia.
 
-The current released version is **`v1.2.3-pre-alpha`** (`project(aether VERSION 1.2.3 LANGUAGES CXX)`,
-tag `v1.2.3-pre-alpha` on commit `02311fd`). `slang_math` is pinned to `GIT_TAG v1.0.0-pre-alpha`
+The current released version is **`v1.3.0-pre-alpha`** (`project(aether VERSION 1.3.0 LANGUAGES CXX)`,
+tag `v1.3.0-pre-alpha`). `slang_math` is pinned to `GIT_TAG v1.0.0-pre-alpha`
 in `CMakeLists.txt`; GoogleTest is taken from `find_package(GTest)` when found and otherwise
 fetched at tag `v1.15.2` (`tests/CMakeLists.txt`).
 
