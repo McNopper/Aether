@@ -12,12 +12,21 @@ skinning and morph targets on the CPU. It holds **GPU-agnostic** data only: no r
 Vulkan, no GPU-optimized layouts.
 
 ```mermaid
+---
+config:
+  layout: grid
+---
 flowchart LR
-    SM["slang-math<br/>math"] --> A["<b>Aether</b><br/>file format (this repo)"]
+    SM["slang-math<br/>math"]@{ row: 2, column: 1 }
+    A["<b>Aether</b><br/>file format (this repo)"]@{ row: 2, column: 2 }
+    H["Harmonia<br/>shared Vulkan lib"]@{ row: 3, column: 3 }
+    Hy["Hyperion<br/>offline path tracer<br/>reference renderer"]@{ row: 2, column: 4 }
+    T["Theia<br/>real-time path tracer"]@{ row: 4, column: 4 }
+    SM --> A
     SM --> H
-    A --> H["Harmonia<br/>shared Vulkan lib"]
-    H --> Hy["Hyperion<br/>offline path tracer<br/>reference renderer"]
-    H --> T["Theia<br/>real-time path tracer"]
+    A --> H
+    H --> Hy
+    H --> T
 ```
 
 - **Hyperion** is the offline path tracer, the reference renderer; **Theia** is the real-time
@@ -37,7 +46,8 @@ flowchart LR
 | File format: scenes, node graph, animation, skins, morph targets, materials, OBJ, opacity micromaps | [README.md](README.md#file-format-reference) |
 | Build, tests, lint, coverage, consuming Aether | [README.md](README.md#building) |
 | Authoring tools and the scene validator | [tools/README.md](tools/README.md) |
-| Module layers and include rules | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Aether's detailed design: module layers and include rules, the loading pipeline, the CPU evaluation, the files and tools | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| The architecture of the whole engine (system, software; static and dynamic views) | [Harmonia's ARCHITECTURE.md](https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md) |
 
 ## Assets
 

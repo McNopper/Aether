@@ -30,28 +30,19 @@ evaluates animation, skinning and morph targets on the CPU.
 
 ## The repository family
 
-Aether is one of five repositories that together form a rendering pipeline:
-
-| Repository | Role |
-|------------|------|
-| [slang-math](https://github.com/McNopper/slang-math) | Math library (vectors, quaternions, matrices) |
-| **Aether** (this repository) | File-format library: scenes, materials, cameras, presets (TOML) and asset loaders |
-| [Harmonia](https://github.com/McNopper/Harmonia) | Shared Vulkan library: application host, scene loading, shaders, estimators, tools |
-| [Theia](https://github.com/McNopper/Theia) | Real-time accumulation path tracer |
-| [Hyperion](https://github.com/McNopper/Hyperion) | Offline path tracer, the reference renderer |
-
-```mermaid
-flowchart LR
-    SM["slang-math<br/>math"] --> A["<b>Aether</b><br/>file format"]
-    SM --> H
-    A --> H["Harmonia<br/>shared Vulkan lib"]
-    H --> Hy["Hyperion<br/>offline path tracer<br/>reference renderer"]
-    H --> T["Theia<br/>real-time path tracer"]
-```
-
-Dependencies point one way: slang-math → Aether → Harmonia → Theia and Hyperion. Aether depends
-on slang-math only and never references a renderer. Code that needs to know about a renderer, such
-as the render-comparison tools, lives in Harmonia.
+Aether is one of five repositories that together form a rendering engine: slang-math (the math
+library), Aether (this repository: the file-format library with scenes, materials, cameras,
+presets in TOML and the asset loaders), Harmonia (the shared Vulkan library: application host,
+scene loading, shaders, estimators, tools), Theia (the real-time renderer) and Hyperion (the
+offline path tracer, the reference renderer). Dependencies point one way:
+slang-math → Aether → Harmonia → Theia and Hyperion. Aether depends on slang-math only and never
+references a renderer. Code that needs to know about a renderer, such as the render-comparison
+tools, lives in Harmonia. The architecture of the whole engine — system architecture, software
+architecture and the data path from asset to pixel, each with static and dynamic views — is
+described once, top-down, in
+[Harmonia's ARCHITECTURE.md](https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md);
+Aether's own detailed design (the module layers, the loading pipeline, the CPU evaluation, the
+file and tool inventory) is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 The current released version is **`v1.3.0-pre-alpha`** (`project(aether VERSION 1.3.0 LANGUAGES CXX)`,
 tag `v1.3.0-pre-alpha`). `slang_math` is pinned to `GIT_TAG v1.0.0-pre-alpha`
@@ -62,7 +53,7 @@ fetched at tag `v1.15.2` (`tests/CMakeLists.txt`).
 |----------|---------|
 | `README.md` (this file) | Overview, build, tests, the file-format reference, conventions |
 | [tools/README.md](tools/README.md) | The authoring tools: Blender exporter, MaterialX converter, OBJ utilities, opacity-micromap baker, repository checks |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | The module layers and the include rules the architecture check enforces |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Aether's detailed design: the module layers and the include rules the architecture check enforces, the loading pipeline, the CPU evaluation, the files and tools |
 | [PLAN.md](PLAN.md) | Outstanding work, known limitations, release rules, release history |
 | [RELEASE_NOTES.md](RELEASE_NOTES.md) | Notes of each release |
 | [AGENTS.md](AGENTS.md) | Short orientation for coding assistants working in this repository |
@@ -83,25 +74,8 @@ colours, upload geometry and build acceleration structures.
 `aether::SceneAnimator` samples the animation tracks and re-resolves the node graph.
 `aether::deformSkinLbs`, `aether::deformSkinDqs` and `aether::deformMorphs` are the CPU reference
 implementations of the two skinning methods and of morph targets; the GPU paths of the renderers
-must match them.
-
-```mermaid
-flowchart LR
-    S["*.scene.toml"] --> SP["SceneParser"]
-    SP --> SD["SceneDesc"]
-    M["*.materials.toml"] --> ML["MaterialLibrary::load"]
-    ML --> MD["MaterialDesc"]
-    O["*.obj"] --> OI["ObjImporter"]
-    OI --> MG["MeshGroup · MeshData"]
-    K["*.micromap.toml · .omm"] --> OM["OmmImporter"]
-    OM --> OD["OpacityMicromapData"]
-    SD --> AN["SceneAnimator<br/>Skinning · Morphing"]
-    SD --> C["Consumer<br/>Harmonia → Theia · Hyperion"]
-    MD --> C
-    MG --> C
-    OD --> C
-    AN --> C
-```
+must match them. The whole path from the files to the descriptors and on to Harmonia's scene
+loader is a diagram in [ARCHITECTURE.md, The loading pipeline](ARCHITECTURE.md#the-loading-pipeline).
 
 ## Design choices
 
