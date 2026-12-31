@@ -12,71 +12,93 @@ base/inner groups. One material per scene (isolation) x 4 lighting configs
 (IBL on/off x analytic on/off) + the pure-IBL calibration scenes.
 
 Usage:
-  python gen_openpbr_probe.py [assets_dir]      # default: the Aether assets dir
+  python gen_openpbr_probe.py [--out DIR] [--dry-run]   # default --out: the Aether assets dir
+
+Nothing runs at import: suite_files() builds the suite in memory and only a run of
+main() writes it. A dry run counts it and writes nothing; --help and --dry-run
+need no Pillow.
+
+Exit codes: 0 after writing the suite, or after counting it in a dry run - 1 Pillow
+missing or a file cannot be written (traceback) - 2 usage error.
 """
+import argparse
 import math
 import os
 import sys
 
-# The repository root is the parent of tools/, the directory of this script.
+# The repository root is the parent of tools/, the directory of this script: the
+# default output is the assets directory of the repository the script belongs to,
+# whatever the current directory is.
 AETHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(AETHER, "assets")
+DEFAULT_OUT = os.path.join(AETHER, "assets")
 MATLIB = "probe.materials.toml"
 ENV = "bonifacio_aragon_stairs.exr"  # assets-dir linked (resolved scene dir, then assets)
-os.makedirs(OUT, exist_ok=True)
 
 # OBJ group names of the shared shader_ball.obj (BaseTop/BaseStem/BaseFoot/BallInner/BallSurface):
 # the hero material rides BallSurface; the base + inner stay neutral (standard probe practice).
 BALL_SURFACE = "BallSurface"
 NEUTRAL_GROUPS = ("BaseTop", "BaseStem", "BaseFoot", "BallInner")
 
+# The flags that ask for the help text; under none of them is anything generated.
+HELP_FLAGS = ("-h", "--help")
 
 # ── checker texture: sharp 2x2 checker (256px, 128px tiles -> crisp edges) ────
-from PIL import Image  # noqa: E402
-
 N = 256
-img = Image.new("RGB", (N, N))
-px = img.load()
-for y in range(N):
-    for x in range(N):
-        v = 235 if ((x * 2 // N) + (y * 2 // N)) % 2 == 0 else 55
-        px[x, y] = (v, v, v)
-img.save(os.path.join(OUT, "checker.png"))
+
+
+def checker_image():
+    # Imported here, not at the top of the module, so that --help and --dry-run
+    # need no Pillow.
+    from PIL import Image
+
+    img = Image.new("RGB", (N, N))
+    px = img.load()
+    for y in range(N):
+        for x in range(N):
+            v = 235 if ((x * 2 // N) + (y * 2 // N)) % 2 == 0 else 55
+            px[x, y] = (v, v, v)
+    return img
+
 
 # ── studio sweep: ONE bent plane (flat floor -> circular bend -> backdrop) ────
 # UVs use true arc-length so checker squares are exactly square in world space.
-verts, uvs, faces = [], [], []
 NX, D, R, H = 32, 26.0, 10.0, 50.0
 W, S = 70.0, 4.0  # width; one checker square = S/2 = 2 world units
 NZ = 48
-total_arc = D + R * math.pi / 2 + (H - R)
-for j in range(NZ + 1):
-    arc = (j / NZ) * total_arc
-    if arc < D:  # flat floor
-        y, z = 0.0, arc - D
-    elif arc < D + R * math.pi / 2:  # circular bend
-        th = (arc - D) / R
-        y, z = R * (1 - math.cos(th)), R * math.sin(th)
-    else:  # vertical backdrop
-        y, z = R + (arc - D - R * math.pi / 2), R
-    for i in range(NX + 1):
-        x = (i / NX - 0.5) * W
-        verts.append((x, y, z))
-        uvs.append((x / S, arc / S))
-for j in range(NZ):
-    for i in range(NX):
-        a = j * (NX + 1) + i
-        b = a + 1
-        c = a + (NX + 1)
-        d = c + 1
-        faces += [(a, c, d), (a, d, b)]
-with open(os.path.join(OUT, "probe_sweep.obj"), "w") as f:
+
+
+def sweep_obj() -> str:
+    verts, uvs, faces = [], [], []
+    total_arc = D + R * math.pi / 2 + (H - R)
+    for j in range(NZ + 1):
+        arc = (j / NZ) * total_arc
+        if arc < D:  # flat floor
+            y, z = 0.0, arc - D
+        elif arc < D + R * math.pi / 2:  # circular bend
+            th = (arc - D) / R
+            y, z = R * (1 - math.cos(th)), R * math.sin(th)
+        else:  # vertical backdrop
+            y, z = R + (arc - D - R * math.pi / 2), R
+        for i in range(NX + 1):
+            x = (i / NX - 0.5) * W
+            verts.append((x, y, z))
+            uvs.append((x / S, arc / S))
+    for j in range(NZ):
+        for i in range(NX):
+            a = j * (NX + 1) + i
+            b = a + 1
+            c = a + (NX + 1)
+            d = c + 1
+            faces += [(a, c, d), (a, d, b)]
+    lines = []
     for vv in verts:
-        f.write(f"v {vv[0]:.6f} {vv[1]:.6f} {vv[2]:.6f}\n")
+        lines.append(f"v {vv[0]:.6f} {vv[1]:.6f} {vv[2]:.6f}\n")
     for uv in uvs:
-        f.write(f"vt {uv[0]:.6f} {uv[1]:.6f}\n")
+        lines.append(f"vt {uv[0]:.6f} {uv[1]:.6f}\n")
     for t in faces:
-        f.write(f"f {t[0]+1}/{t[0]+1} {t[1]+1}/{t[1]+1} {t[2]+1}/{t[2]+1}\n")
+        lines.append(f"f {t[0]+1}/{t[0]+1} {t[1]+1}/{t[1]+1} {t[2]+1}/{t[2]+1}\n")
+    return "".join(lines)
+
 
 # ── OpenPBR 1.1.2 permutations: single-parameter, then combinations ───────────
 SINGLE = [
@@ -123,16 +145,19 @@ def fmt(v):
 
 
 # ── materials library (flat name, assets-dir convention) ─────────────────────
-with open(os.path.join(OUT, MATLIB), "w") as f:
-    f.write('model = "openpbr"\ncolorspace = "lin_rec709_scene"\n\n')
-    f.write("# Probe rig: checkered sweep (reads reflections/refractions) + neutral hero base.\n")
-    f.write("[CheckerRig]\nbase_color = [1.0, 1.0, 1.0]\nmap_base_color = \"checker.png\"\nmap_base_color_colorspace = \"srgb_rec709_scene\"\nspecular_roughness = 0.4\n\n")
-    f.write("[NeutralPlastic]\nbase_color = [0.8, 0.8, 0.8]\nspecular_roughness = 0.4\n\n")
+def materials_library() -> str:
+    lines = [
+        'model = "openpbr"\ncolorspace = "lin_rec709_scene"\n\n',
+        "# Probe rig: checkered sweep (reads reflections/refractions) + neutral hero base.\n",
+        "[CheckerRig]\nbase_color = [1.0, 1.0, 1.0]\nmap_base_color = \"checker.png\"\nmap_base_color_colorspace = \"srgb_rec709_scene\"\nspecular_roughness = 0.4\n\n",
+        "[NeutralPlastic]\nbase_color = [0.8, 0.8, 0.8]\nspecular_roughness = 0.4\n\n",
+    ]
     for name, params in PERMS:
-        f.write(f"[{name}]\n")
+        lines.append(f"[{name}]\n")
         for k, v in params.items():
-            f.write(f"{k} = {fmt(v)}\n")
-        f.write("\n")
+            lines.append(f"{k} = {fmt(v)}\n")
+        lines.append("\n")
+    return "".join(lines)
 
 
 def hero_group_materials(hero_mat):
@@ -145,7 +170,8 @@ def hero_group_materials(hero_mat):
 # ── scenes: one material x one lighting config each (full isolation) ─────────
 LIGHTS = {"ibl_only": (True, False), "analytic_only": (False, True), "both": (True, True), "neither": (False, False)}
 
-for cfg, (ibl, analytic) in LIGHTS.items():
+
+def calibration_scene(ibl: bool, analytic: bool) -> str:
     # calibration rig (checker only) - the base-reflectance + lighting baseline
     lines = [f'material_libraries = ["{MATLIB}"]\n', "[render]\nsamples_per_pixel = 256\nmax_depth = 12\nworking_color_space = \"lin_rec709_scene\"\n"]
     if ibl:
@@ -157,34 +183,91 @@ for cfg, (ibl, analytic) in LIGHTS.items():
     lines.append('[[instance]]\nid = "sweep"\nmesh = "sweep"\nmaterial = "CheckerRig"\n')
     if analytic:
         lines.append('\n[[light]]\nname = "Key"\ntype = "rect"\ntranslate = [0.0, 11.0, -10.0]\nrotate_x = -140.0\ncolor = [1.0, 0.95, 0.9]\nintensity = 60.0\nunit = "nit"\nhalf_extents = [4.0, 4.0]\n')
-    with open(os.path.join(OUT, f"probe_calibration__{cfg}.scene.toml"), "w") as f:
-        f.writelines(lines)
+    return "".join(lines)
 
+
+def hero_scene(name: str, ibl: bool, analytic: bool) -> str:
     # one hero scene per material (isolation) under this lighting config
-    for name, _ in PERMS:
-        lines = [f'material_libraries = ["{MATLIB}"]\n', "[render]\nsamples_per_pixel = 256\nmax_depth = 12\nworking_color_space = \"lin_rec709_scene\"\n"]
-        if ibl:
-            lines.append(f'environment_map = "{ENV}"\n')
-        lines.append("environment_unit_nits = 1.0\n")
-        lines.append("[camera]\ntranslate = [0.0, 3.5, -13.0]\nrotate_x = -8.0\nrotate_y = 180.0\nvertical_field_of_view = 50.0\nev100 = 0.0\nexposure_compensation_ev = 0.0\nfocus_distance = 13.0\n")
-        lines.append('[tonemap]\ntonomapper = "aces"\n\n')
-        lines.append('[[mesh]]\nname = "sweep"\npath = "probe_sweep.obj"\n\n')
-        lines.append('[[mesh]]\nname = "hero"\npath = "shader_ball.obj"\n\n')
-        lines.append('[[instance]]\nid = "sweep"\nmesh = "sweep"\nmaterial = "CheckerRig"\n\n')
-        lines.append(f'[[instance]]\nid = "hero"\nmesh = "hero"\nrotate_y = 180.0\nscale = [2.0, 2.0, 2.0]\n{hero_group_materials(name)}\n')
-        if analytic:
-            lines.append('\n[[light]]\nname = "Key"\ntype = "rect"\ntranslate = [0.0, 11.0, -10.0]\nrotate_x = -140.0\ncolor = [1.0, 0.95, 0.9]\nintensity = 60.0\nunit = "nit"\nhalf_extents = [4.0, 4.0]\n')
-        with open(os.path.join(OUT, f"probe_{name}__{cfg}.scene.toml"), "w") as f:
-            f.writelines(lines)
+    lines = [f'material_libraries = ["{MATLIB}"]\n', "[render]\nsamples_per_pixel = 256\nmax_depth = 12\nworking_color_space = \"lin_rec709_scene\"\n"]
+    if ibl:
+        lines.append(f'environment_map = "{ENV}"\n')
+    lines.append("environment_unit_nits = 1.0\n")
+    lines.append("[camera]\ntranslate = [0.0, 3.5, -13.0]\nrotate_x = -8.0\nrotate_y = 180.0\nvertical_field_of_view = 50.0\nev100 = 0.0\nexposure_compensation_ev = 0.0\nfocus_distance = 13.0\n")
+    lines.append('[tonemap]\ntonomapper = "aces"\n\n')
+    lines.append('[[mesh]]\nname = "sweep"\npath = "probe_sweep.obj"\n\n')
+    lines.append('[[mesh]]\nname = "hero"\npath = "shader_ball.obj"\n\n')
+    lines.append('[[instance]]\nid = "sweep"\nmesh = "sweep"\nmaterial = "CheckerRig"\n\n')
+    lines.append(f'[[instance]]\nid = "hero"\nmesh = "hero"\nrotate_y = 180.0\nscale = [2.0, 2.0, 2.0]\n{hero_group_materials(name)}\n')
+    if analytic:
+        lines.append('\n[[light]]\nname = "Key"\ntype = "rect"\ntranslate = [0.0, 11.0, -10.0]\nrotate_x = -140.0\ncolor = [1.0, 0.95, 0.9]\nintensity = 60.0\nunit = "nit"\nhalf_extents = [4.0, 4.0]\n')
+    return "".join(lines)
 
-# pure-IBL calibration (no geometry at all) - the alignment baseline scene
-with open(os.path.join(OUT, "probe_env_only.scene.toml"), "w") as f:
-    f.write('material_libraries = []\n[render]\nsamples_per_pixel = 4\nmax_depth = 1\nworking_color_space = "lin_rec709_scene"\n')
-    f.write(f'environment_map = "{ENV}"\nenvironment_unit_nits = 1.0\n')
-    f.write("[camera]\ntranslate = [0.0, 0.0, 0.0]\nrotate_x = 0.0\nrotate_y = 0.0\nvertical_field_of_view = 90.0\nev100 = 0.0\nexposure_compensation_ev = 0.0\nfocus_distance = 10.0\n")
-    f.write('[tonemap]\ntonomapper = "aces"\n')
 
-print(f"wrote probe suite into {OUT}:")
-print(f"  probe_sweep.obj, checker.png, {MATLIB}")
-print("  probe_calibration__<4 lighting>.scene.toml + probe_env_only.scene.toml")
-print(f"  {len(PERMS)} materials x {len(LIGHTS)} lighting = {len(PERMS) * len(LIGHTS)} probe scenes (linked shader_ball.obj, per-group materials)")
+def env_only_scene() -> str:
+    # pure-IBL calibration (no geometry at all) - the alignment baseline scene
+    return ('material_libraries = []\n[render]\nsamples_per_pixel = 4\nmax_depth = 1\nworking_color_space = "lin_rec709_scene"\n'
+            f'environment_map = "{ENV}"\nenvironment_unit_nits = 1.0\n'
+            "[camera]\ntranslate = [0.0, 0.0, 0.0]\nrotate_x = 0.0\nrotate_y = 0.0\nvertical_field_of_view = 90.0\nev100 = 0.0\nexposure_compensation_ev = 0.0\nfocus_distance = 10.0\n"
+            '[tonemap]\ntonomapper = "aces"\n')
+
+
+def suite_files() -> list[tuple[str, str]]:
+    """The text files of the suite as (file name, content), in the order a run writes them."""
+    files = [("probe_sweep.obj", sweep_obj()), (MATLIB, materials_library())]
+    for cfg, (ibl, analytic) in LIGHTS.items():
+        files.append((f"probe_calibration__{cfg}.scene.toml", calibration_scene(ibl, analytic)))
+        # one hero scene per material (isolation) under this lighting config
+        for name, _ in PERMS:
+            files.append((f"probe_{name}__{cfg}.scene.toml", hero_scene(name, ibl, analytic)))
+    files.append(("probe_env_only.scene.toml", env_only_scene()))
+    return files
+
+
+def generate(out: str, *, dry_run: bool) -> int:
+    """Write the suite into `out`; a dry run reports what a run would write and writes nothing."""
+    files = suite_files()
+    count = 1 + len(files)  # the checker texture plus the text files
+    if dry_run:
+        print(f"dry run: would write {count} files into {out}; nothing is written")
+    else:
+        # Built before anything is created, so a missing Pillow leaves no directory behind.
+        image = checker_image()
+        os.makedirs(out, exist_ok=True)
+        image.save(os.path.join(out, "checker.png"))
+        for name, content in files:
+            with open(os.path.join(out, name), "w") as f:
+                f.write(content)
+        print(f"wrote probe suite into {out}:")
+    print(f"  probe_sweep.obj, checker.png, {MATLIB}")
+    print("  probe_calibration__<4 lighting>.scene.toml + probe_env_only.scene.toml")
+    print(f"  {len(PERMS)} materials x {len(LIGHTS)} lighting = {len(PERMS) * len(LIGHTS)} probe scenes (linked shader_ball.obj, per-group materials)")
+    return 0
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Generate the OpenPBR 1.1.2 parity probe suite: a checkered studio sweep and "
+                    "one shader ball scene per material and lighting configuration.",
+    )
+    parser.add_argument("--out", default=DEFAULT_OUT, metavar="DIR",
+                        help="output directory (default: the assets directory of the repository "
+                             "this script belongs to, whatever the current directory is)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the output directory and the number of files a run would write; "
+                             "write nothing")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    # A help flag anywhere in the arguments is answered with the help text and
+    # nothing is generated, whatever else the line holds.
+    if any(flag in arguments for flag in HELP_FLAGS):
+        _build_parser().print_help()
+        return 0
+    args = _build_parser().parse_args(arguments)
+    return generate(args.out, dry_run=args.dry_run)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

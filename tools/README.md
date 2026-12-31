@@ -660,8 +660,11 @@ The renderer flag `--frame N` sets the tick at which playback or capture starts.
 Every Blender light object still becomes its meshless `[[node]]`, as before. With `include_lights` it
 also becomes a `[[light]]` with its **world** placement at the current frame, in the static camera
 block's form (`CONV * matrix_world`), so the light's local −Z is the emission axis in Aether exactly
-as in Blender. A scene without lights writes no `[[light]]` and its file is unchanged: the seven
-committed light-free fixtures regenerate byte for byte.
+as in Blender. A scene without lights writes no `[[light]]` and gives the same bytes with
+`include_lights` on and off. The seven committed light-free fixtures were last exported by
+`blender_to_aether` 1.6.0, the version their `[meta] generator` records; the add-on writes its own
+version there ([Scene-level output](#scene-level-output)) and has changed what an export holds since,
+so the current add-on does not regenerate them byte for byte.
 
 | Blender light | Aether `type` | `unit` | Type-specific keys |
 |---------------|---------------|--------|--------------------|
@@ -914,27 +917,59 @@ python tools/usd_to_aether/tests/run_tests.py  # Python with pxr, NumPy and Pill
 
 `gltf_to_aether` imports `.gltf`/`.glb` scenes into the same IR and writer. It supports triangle
 accessors (including interleaved and normalized buffers), nodes/TRS/matrices, perspective cameras
-and `KHR_lights_punctual` with the specification's candela/lux units.
+and `KHR_lights_punctual` with the specification's candela/lux units. It is a package under `tools/`
+next to `scene_to_aether`; run `python -m` from that directory:
 
 ```bash
 python -m gltf_to_aether input.glb out/scene.scene.toml --camera Camera --force
 python -m gltf_to_aether input.gltf out/scene.scene.toml --material-map Slot=MyOpenPBRMaterial \
   --material-library materials/my_openpbr.materials.toml
+python -m gltf_to_aether input.glb out/scene.scene.toml --force --convert-materials --prefer-dds
 ```
 
-**glTF's metallic-roughness material is not approximated as OpenPBR.** Only material-slot names are
-retained; `--material-map` renames a slot to an externally authored OpenPBR material. Otherwise
-unbound faces receive `openpbr_default`. No `pbrMetallicRoughness` factor is emitted. The converter
-currently rejects non-triangle modes, sparse accessors, non-perspective cameras, negative scale and
-non-TRS matrices rather than changing their meaning. Animation, skins, morphs and textures used only
-by glTF materials are not converted.
+**Materials.** Faces carry their material by name. Without `--convert-materials` only the slot
+names are retained: `--material-map` renames a slot to an externally authored OpenPBR material,
+`--material-library` references external libraries, and a face without a material receives
+`openpbr_default`, whose library is written next to the scene. With `--convert-materials` every glTF
+material becomes a best-approximation OpenPBR Surface 1.1.2 material of the same name
+(`tools/gltf_to_aether/materials.py`): `baseColorFactor`, `metallicFactor` and `roughnessFactor`
+become `base_color`, `base_metalness` and `specular_roughness`; `KHR_materials_ior`,
+`KHR_materials_transmission`, `KHR_materials_volume` and `KHR_materials_emissive_strength` become
+`specular_ior`, `transmission_weight`, `transmission_color` with `transmission_depth` (meters to
+centimeters) and `geometry_thin_walled`, and `emission_color` with `emission_luminance`;
+`KHR_materials_pbrSpecularGlossiness` is reconstructed as metal-rough (adapted from Donut,
+`tools/gltf_to_aether/DONUT-MIT-NOTICE.txt`). Textures are referenced in place, by a path relative
+to the scene and with their color space (`map_base_color`, `map_orm`, `map_geometry_normal`,
+`map_transmission_weight`, `map_emission_color`). The library is written as `<name>.materials.toml`
+next to the scene and loaded from it; `<name>.materials.report.json` lists every material with its
+`approximations` (`feature` and `choice`; an `occlusionTexture` is reported, not applied) and its
+`bake_operations`; `<name>.scene.conversion.json`, written by every run, counts
+`materials_converted`. `<name>` is the stem of the scene file. With `--convert-materials` the
+output directory has to exist already, because the library is written before the scene would create
+it, and an existing `<name>.materials.toml` is refused.
+
+| Flag | Effect |
+|------|--------|
+| `--convert-materials` | Write `<name>.materials.toml` and `<name>.materials.report.json` from the glTF materials and load the library from the scene |
+| `--prefer-dds` | Reference the same-stem `.dds` next to a referenced image when that file exists. A texture with `MSFT_texture_dds` takes the `source` image the extension names and follows the same rule without the flag |
+
+A texture operation the format cannot express is refused rather than baked, because the command
+supplies no baker: a factor other than 1 multiplied into a base-color, metallic-roughness or
+transmission texture, a normal-map `scale` other than 1, `MASK` or `BLEND` alpha taken from the
+base-color texture, and the specular-glossiness texture pair. An inline image, a missing texture
+file and any other material extension are refused too. The run then prints `ERROR: <reason>` and
+exits 1 with nothing written. The converter currently rejects non-triangle modes, sparse accessors,
+non-perspective cameras, negative scale and non-TRS matrices rather than changing their meaning.
+Animation, skins and morphs are not converted, and no texture is copied or converted.
+
+### Tests
 
 ```bash
 python tools/gltf_to_aether/tests/run_tests.py
+python tools/gltf_to_aether/tests/test_materials.py
 ```
 
-The standard-library test uses an embedded GLB with geometry, UVs, cameras, lights, an explicit
-OpenPBR mapping and an unbound mesh. It also asserts that no glTF PBR factors leak into the scene.
+What the two scripts check is listed under [Python tests](#python-tests).
 
 ## USD metadata audit
 
@@ -1130,8 +1165,8 @@ python tools/obj_transform.py scale     <factor>                    <input.obj> 
 | `scale <factor>` | Multiplies every position by one factor; normals, texture coordinates and faces are untouched |
 
 ```bash
-python tools/obj_transform.py translate y input.obj -0.21 output.obj   # offset Y by -0.21
-python tools/obj_transform.py scale    input.obj 0.1   output.obj      # uniform scale by 0.1
+python tools/obj_transform.py translate y -0.21 input.obj output.obj   # offset Y by -0.21
+python tools/obj_transform.py scale    0.1    input.obj output.obj    # uniform scale by 0.1
 python tools/obj_transform.py rotate   y 90    input.obj output.obj    # +90 degrees about Y
 python tools/obj_transform.py rotate   y 90    input.obj input.obj     # in place
 ```
@@ -1328,17 +1363,20 @@ on, because a factory-empty scene has no lights and the direct-light preset woul
 
 Generates the OpenPBR 1.1.2 parity-probe suite: a checkered studio sweep and, per scene, one shader
 ball that carries a single material under test, each under four lighting configurations (IBL on or
-off × analytic light on or off). The script reads no input and needs Pillow; repeated runs give the
-same files. The committed suite in `assets/` is produced this way.
+off × analytic light on or off). The script reads no input; repeated runs give the same files. The
+committed suite in `assets/` is produced this way.
 
 ```text
-python tools/gen_openpbr_probe.py [assets_dir]
+python tools/gen_openpbr_probe.py [--out <dir>] [--dry-run]
 ```
 
-`assets_dir` is the output directory; it is created when it does not exist and its files are
-overwritten. Without it the suite goes into `assets/` of the repository the script belongs to,
-derived from the script's own location and independent of the current directory. There is no
-other option: the first argument is always the output directory.
+| Argument | Effect |
+|----------|--------|
+| `--out <dir>` | Output directory; created when it does not exist and its files are overwritten. Default: `assets/` of the repository the script belongs to, derived from the script's own location and independent of the current directory |
+| `--dry-run` | Write nothing: print the output directory and the number of files a run would write, then the same summary lines as a run |
+| `-h`, `--help` | Print the usage; nothing is generated, whatever else the command line holds |
+
+Importing the module writes nothing. `--help` and `--dry-run` need no Pillow; a run does.
 
 | Output | Content |
 |--------|---------|
@@ -1355,9 +1393,12 @@ configurations reference `bonifacio_aragon_stairs.exr` and the analytic configur
 rectangular 60-nit key light. The hero scenes link `assets/shader_ball.obj` by name instead of
 copying it, so the suite belongs next to that file and the environment map.
 
-Exit codes: 0 after the summary (`wrote probe suite into <assets_dir>` and the counts) is printed;
-1 with a traceback when Pillow is missing or an output file cannot be written. The script has no
-`--help` and no test of its own.
+Exit codes: 0 after the suite is written and the summary (`wrote probe suite into <dir>` and the
+counts) is printed, or after a dry run prints `dry run: would write <n> files into <dir>; nothing is
+written` with the same counts; 1 with a traceback when Pillow is missing (nothing is created, not
+even the directory) or an output file cannot be written; 2 for a usage error, which is what a bare
+directory argument is now - before `--out` existed, the script took any first argument as the
+output directory. The script has no test of its own.
 
 ## Python tests
 
@@ -1368,6 +1409,8 @@ exit code 0 on success):
 python tools/mtlx_to_aether/tests/run_tests.py
 python tools/scene_to_aether/tests/run_tests.py
 python tools/scene_to_aether/tests/test_openpbr_table.py
+python tools/gltf_to_aether/tests/run_tests.py
+python tools/gltf_to_aether/tests/test_materials.py
 python tools/test_obj_transform.py
 python tools/test_obj_bounds.py
 python tools/test_omm_bake.py
@@ -1375,16 +1418,33 @@ python tools/test_omm_bake.py
 
 They are not registered with CTest. `test_openpbr_table.py` pins the shared OpenPBR table to the
 converters' defaults and to the keyword tables of the C++ loader, the two length conversions, the
-validation with its negative controls (a renderer key, a misspelt input, an old key name, a value
+validation with its negative controls (a renderer key, a misspelled input, an old key name, a value
 out of range) and a written library read back.
+
+The two glTF scripts test the [glTF converter](#scene-only-gltf-converter-gltf_to_aether).
+`tools/gltf_to_aether/tests/run_tests.py` imports a GLB with geometry, UVs, cameras, lights, an
+explicit OpenPBR mapping and an unbound mesh through the library and through the command line:
+accessors, the UV orientation, slot renaming with `--material-map`, the camera, the
+`KHR_lights_punctual` units and range, the default material for unbound faces, that no glTF PBR
+factor leaks into the scene, `--convert-materials` (the library written, `baseColorFactor` and
+`metallicFactor` mapped, the two reports written) and the rejection of a hierarchy-induced shear. `tools/gltf_to_aether/tests/test_materials.py` converts
+synthetic materials over placeholder texture files, without a scene: the direct maps of a textured
+metal with their color spaces and a written library read back; an `MSFT_texture_dds` source and the
+same-stem DDS fallback of `--prefer-dds`; transmission with a volume (the attenuation color,
+`attenuationDistance` in meters becoming `transmission_depth` in centimeters, the thickness texture
+reported); a specular-glossiness material whose texture pair becomes a bake request, refused without
+a baker and reported with one; the base-color, metallic-roughness and normal-scale requests of a
+factored metal and the alpha-mask request of a masked material; an HDR `emissiveFactor` as normalized
+color and luminance; the dielectric and the metal known answers of the specular-glossiness
+reconstruction; and a missing texture and an unknown extension rejected.
 
 The exporter's light conversion needs `bpy` and runs inside headless Blender. Its oracles are what
 Blender defines, none of them the exporter's own code: the conversion functions and the unit-scale
 law with its negative control, object scale folded into area lights with Normalize on and off, the
 spot cone edges, the rejection of zero, negative and non-finite power and of unsupported lights, a
 scene with known world transforms and powers exported through the real operator and parsed back,
-the export options through the real operator, and the unchanged file of a light-free scene. It exits
-1 on any failure:
+the export options through the real operator, and the identical files of a light-free scene exported
+with `include_lights` on and off. It exits 1 on any failure:
 
 ```text
 blender --background --factory-startup --python-exit-code 1 --python tools/test_blender_lights.py
@@ -1480,7 +1540,7 @@ one line per violation; a clean run ends with `architecture clean (...)`, naming
 | Argument | Effect |
 |----------|--------|
 | `--repo DIR` | Repository to check (default: the directory above the script) |
-| `--doc FILE` | Contract document (default: `ARCHITECTURE.md` at the root) |
+| `--doc FILE` | Contract document; a relative path resolves against `--repo` (default: the first existing `ARCHITECTURE.md` in the repository's `docs` directory, in the repository root or next to this script) |
 | `--report` | Also print the layer stack and the measured module graph, including the report-only smells |
 | `--json` | Print the summary as JSON |
 | `--diagram` | Regenerate the diagram section of `ARCHITECTURE.md` from the rules; a stale diagram section fails every check |
