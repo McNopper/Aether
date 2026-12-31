@@ -6,6 +6,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "aether/format/MaterialKwTables.hpp"
 #include "aether/format/MaterialLibrary.hpp"
@@ -582,6 +584,310 @@ TEST(MaterialLibrary, LibraryMetaAndDescriptionAreLenient) {
     ASSERT_TRUE(mat.has_value());
     EXPECT_TRUE(mat->description.empty());
     EXPECT_FLOAT_EQ(mat->specular_roughness, 0.25F);
+}
+
+// ── Material tags ──────────────────────────────────────────────────────────
+
+TEST(MaterialLibrary, TagsAreAnArrayOfStrings) {
+    MaterialFixture f{"[Lamp]\n"
+                      "description = \"A lamp\"\n"
+                      "tags = [\"emissive\", \"props\", \"kitchen\"]\n"
+                      "emission_luminance = 10.0\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Lamp");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_EQ(mat->tags, (std::vector<std::string>{"emissive", "props", "kitchen"}));
+    EXPECT_EQ(mat->description, "A lamp");
+    EXPECT_FLOAT_EQ(mat->emission_luminance, 10.0F);
+}
+
+TEST(MaterialLibrary, TagsDefaultToEmpty) {
+    MaterialFixture f{"[Plain]\nbase_weight = 0.5\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Plain");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_TRUE(mat->tags.empty());
+}
+
+TEST(MaterialLibrary, TagsOfTheWrongShapeKeepTheDefault) {
+    // Like every wrong-typed value: a tags key that is not an array of strings leaves the empty
+    // list, never fails the load and never drops the material's parameters.
+    for (const std::string_view body : {
+             "[A]\ntags = \"props\"\n",
+             "[A]\ntags = 3\n",
+             "[A]\ntags = [\"props\", 3]\n",
+             "[A]\ntags = [1.5]\n",
+             "[A]\ntags = { name = \"props\" }\n",
+         }) {
+        SCOPED_TRACE(body);
+        MaterialFixture f{std::string{body} + "specular_roughness = 0.25\n"};
+        ASSERT_TRUE(f.loaded);
+        const auto mat = f.lib.get("A");
+        ASSERT_TRUE(mat.has_value());
+        EXPECT_TRUE(mat->tags.empty());
+        EXPECT_FLOAT_EQ(mat->specular_roughness, 0.25F);
+    }
+    // An empty array is an empty tag list.
+    MaterialFixture empty{"[A]\ntags = []\n"};
+    ASSERT_TRUE(empty.loaded);
+    EXPECT_TRUE(empty.lib.get("A")->tags.empty());
+}
+
+// ── Per-map texture metadata: UV transform, wrap, filter, projection ───────
+
+namespace {
+
+/// A material table with every metadata key of every map set to a non-default value that
+/// differs per key, written from the keyword tables themselves (table-driven, like
+/// EveryInputMapParsesItsPathAndColorSpace).
+std::string metadataBody() {
+    std::string body = "[Textured]\n";
+    std::size_t i = 0;
+    for (const auto& [key, slot] : aether::format::texturePathSetters) {
+        static_cast<void>(slot);
+        body += key;
+        body += " = \"t.png\"\n";
+        for (const aether::format::TextureMetadataKind& kind : aether::format::textureMetadataKinds) {
+            body += key;
+            body += kind.suffix;
+            body += " = ";
+            // Rotations differ per map so a value landing in the wrong slot is seen.
+            if (kind.label == "uv_scale") {
+                body += "[" + std::to_string(2 + i) + ".0, 3.0]";
+            } else if (kind.label == "uv_rotation") {
+                body += std::to_string(10 + i) + ".5";
+            } else if (kind.label == "uv_translation") {
+                body += "[0.25, " + std::to_string(i) + ".5]";
+            } else if (kind.label == "wrap_u") {
+                body += "\"mirror\"";
+            } else if (kind.label == "wrap_v") {
+                body += "\"border\"";
+            } else if (kind.label == "filter") {
+                body += "\"nearest\"";
+            } else {
+                body += "\"box\"";
+            }
+            body += "\n";
+        }
+        ++i;
+    }
+    return body;
+}
+
+} // namespace
+
+TEST(MaterialLibrary, MapMetadataDefaultsAreTheIdentityLookup) {
+    // The defaults sample every map as before the metadata keys existed: no UV transform, the
+    // texture coordinates of the mesh, repeat on both axes, linear filtering.
+    const aether::MaterialDesc mat;
+    for (const auto& [key, slot] : aether::format::texturePathSetters) {
+        SCOPED_TRACE(key);
+        const aether::TextureRef& ref = mat.*slot;
+        EXPECT_FLOAT_EQ(ref.uvScale.x, 1.0F);
+        EXPECT_FLOAT_EQ(ref.uvScale.y, 1.0F);
+        EXPECT_FLOAT_EQ(ref.uvRotation, 0.0F);
+        EXPECT_FLOAT_EQ(ref.uvTranslation.x, 0.0F);
+        EXPECT_FLOAT_EQ(ref.uvTranslation.y, 0.0F);
+        EXPECT_EQ(ref.wrapU, aether::TextureWrap::Repeat);
+        EXPECT_EQ(ref.wrapV, aether::TextureWrap::Repeat);
+        EXPECT_EQ(ref.filter, aether::TextureFilter::Linear);
+        EXPECT_EQ(ref.projection, aether::TextureProjection::UV);
+    }
+}
+
+TEST(MaterialLibrary, EveryMapParsesItsMetadata) {
+    MaterialFixture f{metadataBody()};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Textured");
+    ASSERT_TRUE(mat.has_value());
+    std::size_t i = 0;
+    for (const auto& [key, slot] : aether::format::texturePathSetters) {
+        SCOPED_TRACE(key);
+        const aether::TextureRef& ref = (*mat).*slot;
+        EXPECT_EQ(ref.path, "t.png");
+        EXPECT_FLOAT_EQ(ref.uvScale.x, 2.0F + static_cast<float>(i));
+        EXPECT_FLOAT_EQ(ref.uvScale.y, 3.0F);
+        EXPECT_FLOAT_EQ(ref.uvRotation, 10.5F + static_cast<float>(i));
+        EXPECT_FLOAT_EQ(ref.uvTranslation.x, 0.25F);
+        EXPECT_FLOAT_EQ(ref.uvTranslation.y, 0.5F + static_cast<float>(i));
+        EXPECT_EQ(ref.wrapU, aether::TextureWrap::Mirror);
+        EXPECT_EQ(ref.wrapV, aether::TextureWrap::Border);
+        EXPECT_EQ(ref.filter, aether::TextureFilter::Nearest);
+        EXPECT_EQ(ref.projection, aether::TextureProjection::Box);
+        ++i;
+    }
+}
+
+TEST(MaterialLibrary, MetadataTokensAreTheContractedOnes) {
+    // Every token of the three enumerations parses, and nothing else does.
+    for (const auto& [token, wrap] : std::array<std::pair<std::string_view, aether::TextureWrap>, 4>{{
+             {"repeat", aether::TextureWrap::Repeat},
+             {"clamp", aether::TextureWrap::Clamp},
+             {"border", aether::TextureWrap::Border},
+             {"mirror", aether::TextureWrap::Mirror},
+         }}) {
+        EXPECT_EQ(aether::parseTextureWrap(token), wrap);
+    }
+    EXPECT_EQ(aether::parseTextureFilter("linear"), aether::TextureFilter::Linear);
+    EXPECT_EQ(aether::parseTextureFilter("nearest"), aether::TextureFilter::Nearest);
+    for (const auto& [token, projection] : std::array<std::pair<std::string_view, aether::TextureProjection>, 4>{{
+             {"uv", aether::TextureProjection::UV},
+             {"box", aether::TextureProjection::Box},
+             {"sphere", aether::TextureProjection::Sphere},
+             {"tube", aether::TextureProjection::Tube},
+         }}) {
+        EXPECT_EQ(aether::parseTextureProjection(token), projection);
+    }
+    for (const std::string_view token : {"Repeat", "tile", "wrap", "clamp_to_edge", ""}) {
+        EXPECT_FALSE(aether::parseTextureWrap(token).has_value()) << token;
+    }
+    for (const std::string_view token : {"Linear", "cubic", "point", ""}) {
+        EXPECT_FALSE(aether::parseTextureFilter(token).has_value()) << token;
+    }
+    for (const std::string_view token : {"UV", "BOX", "planar", "triplanar", ""}) {
+        EXPECT_FALSE(aether::parseTextureProjection(token).has_value()) << token;
+    }
+}
+
+TEST(MaterialLibrary, MetadataOfTheWrongTypeKeepsTheDefault) {
+    // A transform component is two numbers or one number, a token is a string: any other TOML
+    // type keeps the slot's default, exactly like a wrong-typed colorspace token, and never
+    // fails the load.
+    MaterialFixture f{"[Wrong]\n"
+                      "map_base_color = \"c.png\"\n"
+                      "map_base_color_uv_scale = 2.0\n"
+                      "map_base_color_uv_rotation = [10.0]\n"
+                      "map_base_color_uv_translation = [0.1, 0.2, 0.3]\n"
+                      "map_base_color_wrap_u = 1\n"
+                      "map_base_color_wrap_v = true\n"
+                      "map_base_color_filter = [\"nearest\"]\n"
+                      "map_base_color_projection = { kind = \"box\" }\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Wrong");
+    ASSERT_TRUE(mat.has_value());
+    const aether::TextureRef& ref = mat->map_base_color;
+    EXPECT_EQ(ref.path, "c.png");
+    EXPECT_FLOAT_EQ(ref.uvScale.x, 1.0F);
+    EXPECT_FLOAT_EQ(ref.uvRotation, 0.0F);
+    EXPECT_FLOAT_EQ(ref.uvTranslation.y, 0.0F);
+    EXPECT_EQ(ref.wrapU, aether::TextureWrap::Repeat);
+    EXPECT_EQ(ref.wrapV, aether::TextureWrap::Repeat);
+    EXPECT_EQ(ref.filter, aether::TextureFilter::Linear);
+    EXPECT_EQ(ref.projection, aether::TextureProjection::UV);
+}
+
+TEST(MaterialLibrary, UnknownMetadataTokenKeepsTheDefaultAndIsReported) {
+    // An invalid token is reported like an invalid colourspace token: the default stays.
+    testing::internal::CaptureStderr();
+    MaterialFixture f{"[Tokens]\n"
+                      "map_base_color = \"c.png\"\n"
+                      "map_base_color_wrap_u = \"tile\"\n"
+                      "map_base_color_filter = \"cubic\"\n"
+                      "map_base_color_projection = \"planar\"\n"
+                      "map_base_color_uv_scale = [2.0, 3.0]\n"};
+    const std::string captured = testing::internal::GetCapturedStderr();
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Tokens");
+    ASSERT_TRUE(mat.has_value());
+    const aether::TextureRef& ref = mat->map_base_color;
+    EXPECT_EQ(ref.wrapU, aether::TextureWrap::Repeat);
+    EXPECT_EQ(ref.filter, aether::TextureFilter::Linear);
+    EXPECT_EQ(ref.projection, aether::TextureProjection::UV);
+    // A valid value in the same material is applied.
+    EXPECT_FLOAT_EQ(ref.uvScale.x, 2.0F);
+    EXPECT_NE(captured.find("unsupported wrap_u \"tile\" for map_base_color"), std::string::npos) << captured;
+    EXPECT_NE(captured.find("unsupported filter \"cubic\" for map_base_color"), std::string::npos) << captured;
+    EXPECT_NE(captured.find("unsupported projection \"planar\" for map_base_color"), std::string::npos) << captured;
+}
+
+TEST(MaterialLibrary, MetadataSuffixWithoutItsMapIsAnUnknownKey) {
+    // The pairing rule of the colorspace key: a metadata suffix is a key only behind a key of
+    // the texture-path table. Behind anything else it is an unknown key — reported and ignored,
+    // and no slot of the material is touched.
+    testing::internal::CaptureStderr();
+    MaterialFixture f{"[Orphan]\n"
+                      "map_bogus_uv_scale = [2.0, 2.0]\n"
+                      "base_color_wrap_u = \"clamp\"\n"
+                      "geometry_thin_walled_projection = \"box\"\n"
+                      "map_"
+                      "geometry_thin_walled_filter = \"nearest\"\n"
+                      "map_base_color = \"c.png\"\n"};
+    const std::string captured = testing::internal::GetCapturedStderr();
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Orphan");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_EQ(mat->map_base_color.path, "c.png");
+    for (const auto& [key, slot] : aether::format::texturePathSetters) {
+        SCOPED_TRACE(key);
+        const aether::TextureRef& ref = (*mat).*slot;
+        EXPECT_FLOAT_EQ(ref.uvScale.x, 1.0F);
+        EXPECT_EQ(ref.wrapU, aether::TextureWrap::Repeat);
+        EXPECT_EQ(ref.filter, aether::TextureFilter::Linear);
+        EXPECT_EQ(ref.projection, aether::TextureProjection::UV);
+    }
+    for (const std::string_view key : {"map_bogus_uv_scale",
+                                       "base_color_wrap_u",
+                                       "geometry_thin_walled_projection",
+                                       "map_geometry_thin_walled_filter"}) {
+        EXPECT_NE(captured.find("unknown key \"" + std::string{key} + "\""), std::string::npos) << captured;
+    }
+}
+
+TEST(MaterialLibrary, MetadataKeysPairWithEveryTextureKey) {
+    // Every texture-path key carries every metadata kind: composed, the key parses without a
+    // report, for all forty-one maps and seven kinds, with a value of the kind's type.
+    const auto valueOf = [](const aether::format::TextureMetadataKind& kind) -> std::string {
+        if (kind.label == "uv_scale" || kind.label == "uv_translation") {
+            return " = [2.0, 2.0]\n";
+        }
+        if (kind.label == "uv_rotation") {
+            return " = 1.0\n";
+        }
+        if (kind.label == "wrap_u" || kind.label == "wrap_v") {
+            return " = \"clamp\"\n";
+        }
+        return kind.label == "filter" ? " = \"nearest\"\n" : " = \"box\"\n";
+    };
+    for (const aether::format::TextureMetadataKind& kind : aether::format::textureMetadataKinds) {
+        std::string body = "[All]\n";
+        for (const auto& [key, slot] : aether::format::texturePathSetters) {
+            static_cast<void>(slot);
+            body += key;
+            body += " = \"t.png\"\n";
+            body += key;
+            body += kind.suffix;
+            body += valueOf(kind);
+        }
+        SCOPED_TRACE(kind.label);
+        testing::internal::CaptureStderr();
+        MaterialFixture f{body};
+        const std::string captured = testing::internal::GetCapturedStderr();
+        ASSERT_TRUE(f.loaded);
+        EXPECT_TRUE(captured.empty()) << captured;
+        ASSERT_TRUE(f.lib.get("All").has_value());
+    }
+    // The kinds are seven distinct suffixes, each with its leading underscore, named by its label.
+    std::set<std::string_view> suffixes;
+    for (const aether::format::TextureMetadataKind& kind : aether::format::textureMetadataKinds) {
+        const std::string_view suffix = kind.suffix;
+        EXPECT_TRUE(suffixes.insert(suffix).second) << "duplicate metadata suffix " << suffix;
+        EXPECT_EQ(suffix.substr(0, 1), "_");
+        EXPECT_EQ(kind.label, suffix.substr(1));
+        EXPECT_NE(kind.set, nullptr);
+    }
+    EXPECT_EQ(suffixes.size(), 7U);
+}
+TEST(MaterialLibrary, RotationIsStoredInDegreesVerbatim) {
+    MaterialFixture f{"[Turned]\nmap_base_color = \"c.png\"\nmap_base_color_uv_rotation = -37.5\n"};
+    ASSERT_TRUE(f.loaded);
+    EXPECT_FLOAT_EQ(f.lib.get("Turned")->map_base_color.uvRotation, -37.5F);
+    // A map without metadata keeps the default next to one with metadata, in the same material.
+    MaterialFixture g{
+        "[Mixed]\nmap_base_color = \"c.png\"\nmap_base_color_uv_scale = [4.0, 4.0]\nmap_orm = \"o.png\"\n"};
+    ASSERT_TRUE(g.loaded);
+    const auto mixed = g.lib.get("Mixed");
+    EXPECT_FLOAT_EQ(mixed->map_base_color.uvScale.x, 4.0F);
+    EXPECT_FLOAT_EQ(mixed->map_orm.uvScale.x, 1.0F);
 }
 
 } // namespace

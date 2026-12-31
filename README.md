@@ -986,8 +986,8 @@ Both forms are read the same way. Link summaries are stored in `SceneDesc::links
 ### Material libraries
 
 A material library is one TOML file: two optional file-level keys, an optional `[meta]` block and
-one table per material (an optional `description` key in a material table gives its one-line prose
-summary).
+one table per material (optional `description` and `tags` keys in a material table give its
+one-line prose summary and its labels).
 
 ```toml
 model = "openpbr"
@@ -999,20 +999,25 @@ description = "Shared studio materials"
 
 [CheckerBall]
 description = "Red checker ball with a clear coat"
+tags = ["props", "checker"]
 base_color = [0.720, 0.040, 0.020]
 specular_roughness = 0.55
 coat_weight = 1.0
 coat_roughness = 0.04
+map_base_color = "checker.png"
+map_base_color_uv_scale = [4.0, 4.0]
 map_geometry_opacity = "checker_opacity.png"
 map_geometry_opacity_colorspace = "data"
 ```
 
 #### Library metadata
 
-`[meta]` and per-material `description` are agent-legible prose, like scene `[meta]`. They never
-affect rendering: renderers ignore them. Both are lenient — an absent or wrong-typed key keeps its
-default and never causes an error. `MaterialLibrary::meta()` returns the `MaterialLibraryMeta`
-block; a material's `description` is stored on `MaterialDesc::description` (default empty).
+`[meta]` and per-material `description` and `tags` are agent-legible metadata, like scene
+`[meta]`. They never affect rendering: renderers ignore them. All three are lenient — an absent
+or wrong-typed key keeps its default and never causes an error. `MaterialLibrary::meta()` returns
+the `MaterialLibraryMeta` block; a material's `description` is stored on
+`MaterialDesc::description` (default empty) and its `tags` on `MaterialDesc::tags`, a list of
+strings (default empty).
 
 | `[meta]` key | Type | Default | Meaning |
 |--------------|------|---------|---------|
@@ -1023,10 +1028,16 @@ block; a material's `description` is stored on `MaterialDesc::description` (defa
 | `description` | string | empty | What the library contains |
 | `generator` | string | empty | Tool that wrote the file, with its version |
 
+| Material key | Type | Default | Meaning |
+|--------------|------|---------|---------|
+| `description` | string | empty | One-line prose summary of the material |
+| `tags` | array of strings | `[]` | Free-form labels of the material (a filter, a category, a tool's grouping) |
+
 `meta` is a reserved top-level table name: `[meta]` is never loaded as a material (so a material
 cannot be named `meta`), and it does not count toward `MaterialLibrary::size()` or appear in
-`materials()`. Per material, `model`, `colorspace` and `description` are the three metadata keys
-alongside the OpenPBR inputs and `map_*` texture keys.
+`materials()`. Per material, `model`, `colorspace`, `description` and `tags` are the four
+metadata keys alongside the OpenPBR inputs and `map_*` texture keys. A `tags` value that is not
+an array of strings leaves the empty list, like every wrong-typed value.
 
 | File-level key | Default | Meaning |
 |----------------|---------|---------|
@@ -1067,7 +1078,10 @@ A library with textures is built on these conventions of the renderers:
   taken as read, as they always were (the BSDF clamps roughness itself).
 - A colour map defaults to the sRGB Rec.709 encoding, every other map to `data`; a key with the
   suffix `_colorspace` declares another space (table below). Data maps are never decoded.
-- Every map is sampled at mip level 0, so fine detail aliases at a distance.
+- Every map is sampled at mip level 0, so fine detail aliases at a distance. A map is sampled
+  linearly, with anisotropic filtering and repeat on both axes, unless its sampling metadata says
+  otherwise ([Texture metadata](#texture-metadata)): the UV transform, the wrap modes, the filter
+  and the projection.
 - A sub-mesh of a mesh without texture coordinates samples the texel at `(0, 0)` of each map.
 - Without `map_geometry_tangent`, anisotropy follows the `u` direction of the texture coordinates.
 
@@ -1219,6 +1233,66 @@ aliases. The rows are in the consumer's bindless slot order (slots 0–40).
 - A key that is not listed above is ignored. A value of the wrong type leaves the default.
 
 A material whose parameters are all default is a diffuse grey surface.
+
+#### Texture metadata
+
+Every `map_*` key above carries seven keys of its own, `<map>_` followed by the key in the first
+column (`textureMetadataKinds` in `MaterialKwTables.hpp`, stored on `TextureRef`). They are
+format-level metadata like `_colorspace`, never OpenPBR inputs: they say how the map is looked
+up, not what the value of the input is. Their defaults are the identity lookup — the texture
+coordinates of the mesh, no transform, repeat, linear — so a library that does not use them
+renders exactly as before.
+
+| Key | Type | Tokens / unit | Default | Meaning |
+|-----|------|---------------|---------|---------|
+| `<map>_uv_scale` | two numbers | | `[1, 1]` | Scale of the texture coordinates per axis |
+| `<map>_uv_rotation` | number | degrees | `0` | Rotation of the texture coordinates, counter-clockwise in UV space |
+| `<map>_uv_translation` | two numbers | | `[0, 0]` | Translation added after the rotation |
+| `<map>_wrap_u` | token | `repeat`, `clamp`, `border`, `mirror` | `repeat` | How the map continues outside [0, 1] along `u` |
+| `<map>_wrap_v` | token | `repeat`, `clamp`, `border`, `mirror` | `repeat` | How the map continues outside [0, 1] along `v` |
+| `<map>_filter` | token | `linear`, `nearest` | `linear` | Texel interpolation |
+| `<map>_projection` | token | `uv`, `box`, `sphere`, `tube` | `uv` | Where the texture coordinates come from |
+
+The lookup of a map at a shaded point, in this order:
+
+1. **Projection.** `uv` takes the texture coordinates of the mesh. `box`, `sphere` and `tube`
+   build the coordinates from the object space of the instance (below).
+2. **UV transform**, Blender Mapping semantics, applied to the projected coordinates:
+   `p' = translation + Rot(rotation) * (scale * p)` with `Rot(θ) = [[cos θ, −sin θ], [sin θ, cos θ]]`,
+   a counter-clockwise rotation of the texture coordinates by `uv_rotation` degrees. (Blender's
+   Mapping node transforms the object-space vector *before* the image node projects it; the two
+   agree for the `uv` projection and differ for the others.)
+3. **Wrap and filter** sample the map at `p'`. `repeat` tiles the map; `clamp` extends the edge
+   texels; `border` returns transparent black outside [0, 1]; `mirror` tiles the map mirrored at
+   every integer. `linear` is bilinear, mip-mapped, anisotropic filtering; `nearest` is one texel,
+   no interpolation. The wrap and filter modes belong to the sampler a renderer binds for the map;
+   the transform and the projection are evaluated in its shading.
+
+**Pairing and errors.** Like `<map>_colorspace`, a metadata key exists only behind a key of the
+texture table above: `map_bogus_uv_scale`, `base_color_wrap_u` or
+`map_geometry_thin_walled_projection` are unknown keys and are reported as such. A value of the
+wrong type (a number for a two-number key, a non-string for a token) keeps the default, exactly
+like a wrong-typed colorspace token, and is reported on stderr; an unknown token
+(`wrap_u = "tile"`) too. The load never fails because of a metadata key.
+
+**Projections in object space.** Aether is Y-up. The object space of an instance is the space its
+mesh was authored in, before the instance's transform. Blender's object space is Z-up; a Blender
+exporter converts Blender `(x, y, z)` into Aether `(x, z, −y)`. With `p` the object-space position
+of the shaded point and `n` its object-space geometric normal (the outward normal of the hit
+triangle; for a sphere `normalize(p)`), `d = normalize(p)`, and `atan2` in radians:
+
+| Projection | `u` | `v` | Definition |
+|------------|-----|-----|------------|
+| `sphere` | `atan2(−d.z, d.x) / (2π) + 0.5` | `acos(d.y) / π` | Cycles' spherical projection, in Aether axes: the longitude about the object's Y axis, `u = 0.5` toward +X, increasing from +X toward −Z; the latitude from the +Y pole (`v = 0`) to the −Y pole (`v = 1`) |
+| `tube` | `atan2(−d.z, d.x) / (2π) + 0.5` | `(p.y + 1) / 2` | Cycles' tubular projection, in Aether axes: the same longitude; the height along the object's Y axis from −1 (`v = 0`) to 1 (`v = 1`), unbounded beyond |
+| `box` | see below | | **Aether's definition:** a triplanar blend of three planar projections with the weights `w = |n| / (|n.x| + |n.y| + |n.z|)`: `uv = w.x * (−p.z, p.y) + w.y * (p.x, −p.z) + w.z * (p.x, p.y)` — the planes facing X, Y and Z, each with the texture upright along the object's Y axis on the side planes. Cycles' box projection carries a blend control Aether does not have; the `|n|` weights are its fully soft limit |
+
+The sphere and tube rows give the same `(u, v)` as Cycles' kernel on the Blender-space point:
+`u = atan2(d_b.y, d_b.x) / (2π) + 0.5` and `v = acos(d_b.z) / π` (sphere) or
+`(p_b.z + 1) / 2` (tube) with `d_b = normalize(p_b)` and `p_b = (p.x, −p.z, p.y)`. The three
+projections need the object space of the instance at the shaded point; a renderer's path that has
+no object-space data must refuse a projection other than `uv` for that material instead of
+sampling the mesh coordinates.
 
 ### OBJ geometry
 

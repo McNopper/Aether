@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <toml++/toml.hpp>
+#include <vector>
 
 #include "aether/format/MaterialKwTables.hpp"
 #include "aether/format/toml_readers.hpp"
@@ -14,11 +15,32 @@ namespace {
 
 // ── Parameter dispatch ────────────────────────────────────────────────────
 
+/// A TOML value as a message quotes it: a string in quotes, anything else by its kind.
+[[nodiscard]] std::string describeValue(const toml::node& value) {
+    if (const auto s = value.value<std::string>()) {
+        return "\"" + *s + "\"";
+    }
+    if (value.is_array()) {
+        return "(an array)";
+    }
+    if (value.is_table()) {
+        return "(a table)";
+    }
+    if (value.is_boolean()) {
+        return "(a Boolean)";
+    }
+    if (value.is_number()) {
+        return "(a number)";
+    }
+    return "(a value)";
+}
+
 /// Apply one key of a material table. Returns false when the key is not an
-/// OpenPBR Surface 1.1.2 input, one of its maps or a map's color space; the
-/// caller reports it, so a renderer-specific or misspelled key never passes
-/// silently. Foreign-format names (UsdPreviewSurface / MaterialX / Wavefront
-/// MTL) are intentionally NOT accepted - files are authored in OpenPBR.
+/// OpenPBR Surface 1.1.2 input, one of its maps, a map's color space or a map's
+/// sampling metadata; the caller reports it, so a renderer-specific or
+/// misspelled key never passes silently. Foreign-format names (UsdPreviewSurface /
+/// MaterialX / Wavefront MTL) are intentionally NOT accepted - files are
+/// authored in OpenPBR.
 [[nodiscard]] bool applyKw(MaterialDesc& p, std::string_view kw, const toml::node& value) {
     // Dispatch tables live in MaterialKwTables.hpp (file scope, shared with
     // the KwTablePairingInvariant test); the order below is the parser's
@@ -62,6 +84,29 @@ namespace {
     // ── Boolean keyword ──────────────────────────────────────────────────
     if (const auto it = format::boolSetters.find(kw); it != format::boolSetters.end()) {
         it->second(p, value);
+        return true;
+    }
+
+    // ── Per-map texture metadata: the UV transform, wrap modes, filter and projection ──
+    // A key is a texture-path key plus a kind's suffix (`map_base_color_uv_scale`), for every
+    // key of the texture-path table. A suffix behind a key that is not in that table is not a
+    // key of the format and is reported below as unknown. A value that is not of the kind's
+    // type — two numbers, a number, or a known token — keeps the slot's default and is reported,
+    // like an unknown color space token.
+    for (const format::TextureMetadataKind& kind : format::textureMetadataKinds) {
+        if (!kw.ends_with(kind.suffix)) {
+            continue;
+        }
+        const auto it = format::texturePathSetters.find(kw.substr(0, kw.size() - kind.suffix.size()));
+        if (it == format::texturePathSetters.end()) {
+            break;
+        }
+        bool applied = true;
+        kind.set(p.*(it->second), value, applied);
+        if (!applied) {
+            std::cerr << "[aether] unsupported " << kind.label << " " << describeValue(value) << " for " << it->first
+                      << ", keeping the default\n";
+        }
         return true;
     }
 
@@ -222,6 +267,26 @@ bool MaterialLibrary::load(const std::filesystem::path& path) {
             if (pk == "description") {
                 if (const auto d = pNode.value<std::string>()) {
                     params.description = *d;
+                }
+                continue;
+            }
+            // `tags`: an array of strings. Any other shape (not an array, or an element that is
+            // not a string) leaves the default, the empty list, like every wrong-typed value.
+            if (pk == "tags") {
+                if (const toml::array* tags = pNode.as_array()) {
+                    std::vector<std::string> parsed;
+                    bool stringsOnly = true;
+                    for (const toml::node& tag : *tags) {
+                        if (const auto t = tag.value<std::string>()) {
+                            parsed.push_back(*t);
+                        } else {
+                            stringsOnly = false;
+                            break;
+                        }
+                    }
+                    if (stringsOnly) {
+                        params.tags = std::move(parsed);
+                    }
                 }
                 continue;
             }

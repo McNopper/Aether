@@ -62,8 +62,12 @@ them verbatim and the consumer converts to the working color space.
   to match a renderer (41 `map_*` texture keys, one for every OpenPBR input except the Boolean
   `geometry_thin_walled`, plus the packed `map_orm`; plus 4 separate vector keys `geometry_normal`,
   `geometry_tangent`, `geometry_coat_normal`, `geometry_coat_tangent` - vector keys are not map
-  aliases). `model`, `colorspace`, `description` and `[meta]` are metadata (`[meta]` is
-  never a material). Full parameter tables: [Material libraries](README.md#material-libraries).
+  aliases; each map carries format-level sampling metadata keys - `_colorspace`, `_uv_scale`,
+  `_uv_rotation`, `_uv_translation`, `_wrap_u`, `_wrap_v`, `_filter`, `_projection` - which are
+  never shading parameters). `model`, `colorspace`, `description`, `tags` and `[meta]` are
+  metadata (`[meta]` is never a material). Full parameter tables:
+  [Material libraries](README.md#material-libraries), the sampling keys:
+  [Texture metadata](README.md#texture-metadata).
 - **Distance haze (`[haze]`)** is scene transport, not postfx: `density` and `height` must be
   given together (non-negative finite density, positive finite height). Details:
   [Settings sections](README.md#settings-sections).

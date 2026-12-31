@@ -10,9 +10,11 @@ it:
   and a consumer converts to its own working unit with `convert_length`.
 * A texture attaches to an input by name: the key is `map_` followed by the OpenPBR identifier
   (`MAP_SLOTS`). A bound texture replaces the input's value, as a connected image does in
-  MaterialX.
+  MaterialX. Each map carries its colour space (`<map>_colorspace`) and its sampling metadata
+  (`TEXTURE_METADATA`: the UV transform, the wrap modes, the filter and the projection).
 * `validate_parameters` accepts exactly that: OpenPBR inputs, their maps and the maps' colour
-  spaces. There is no renderer-specific material parameter.
+  spaces and sampling metadata, and the material's `description` and `tags`. There is no
+  renderer-specific material parameter.
 
 Standard library only, so it runs inside Blender's Python as well.
 """
@@ -163,6 +165,35 @@ COLORSPACES = frozenset({SRGB, DATA, "lin_rec709_scene", "lin_rec2020_scene", "l
 # color3 inputs that are colour data and never colour-converted: their maps are data maps.
 DATA_COLORS = frozenset({"transmission_scatter", "subsurface_radius_scale"})
 
+# Per-map sampling metadata (Aether README, Texture conventions). A key is `map_<input>` + `_` +
+# `key`, for every map; the defaults are the identity lookup, the same as `TextureRef` in
+# MaterialDesc.hpp. `kind` is the TOML type the key takes: two numbers, one number, or a token of
+# `tokens`.
+WRAP_MODES = ("repeat", "clamp", "border", "mirror")
+TEXTURE_FILTERS = ("linear", "nearest")
+TEXTURE_PROJECTIONS = ("uv", "box", "sphere", "tube")
+
+
+class TextureMetadata(NamedTuple):
+    key: str
+    kind: str  # "float2" | "float" | "token"
+    default: object
+    tokens: tuple[str, ...] | None
+
+
+TEXTURE_METADATA: dict[str, TextureMetadata] = {
+    "uv_scale": TextureMetadata("uv_scale", "float2", (1.0, 1.0), None),
+    "uv_rotation": TextureMetadata("uv_rotation", "float", 0.0, None),
+    "uv_translation": TextureMetadata("uv_translation", "float2", (0.0, 0.0), None),
+    "wrap_u": TextureMetadata("wrap_u", "token", "repeat", WRAP_MODES),
+    "wrap_v": TextureMetadata("wrap_v", "token", "repeat", WRAP_MODES),
+    "filter": TextureMetadata("filter", "token", "linear", TEXTURE_FILTERS),
+    "projection": TextureMetadata("projection", "token", "uv", TEXTURE_PROJECTIONS),
+}
+
+# Material metadata next to the OpenPBR inputs and their maps: prose and labels a renderer never reads.
+DESCRIPTION, TAGS = "description", "tags"
+
 
 def default_colorspace(name: str) -> str:
     """The colour space a map of the OpenPBR input `name` is declared in when the file does not
@@ -170,6 +201,13 @@ def default_colorspace(name: str) -> str:
     default as `TextureRef` in MaterialDesc.hpp."""
 
     return DATA if INPUTS[name].kind != COLOR3 or name in DATA_COLORS else SRGB
+
+
+def default_texture_metadata(map_key: str) -> dict[str, object]:
+    """The sampling metadata of a map when the file does not say, as `<map>_<key>` keys: the same
+    defaults as `TextureRef` in MaterialDesc.hpp."""
+
+    return {f"{map_key}_{meta.key}": meta.default for meta in TEXTURE_METADATA.values()}
 
 
 # `map_<OpenPBR input>` -> the input it attaches to. The default colour space follows the input.
@@ -187,6 +225,16 @@ def input_of_map(map_key: str) -> str | None:
     that is not a map."""
 
     return MAP_SLOTS.get(map_key)
+
+
+def texture_metadata_of(key: str) -> tuple[str, TextureMetadata] | None:
+    """The map and the metadata kind a `<map>_<key>` parameter names, or None for a key that is not
+    a map's metadata. The map is a key of `MAP_SLOTS`; a metadata key without its map is none."""
+
+    for map_key in MAP_SLOTS:
+        if key.startswith(map_key + "_") and key[len(map_key) + 1:] in TEXTURE_METADATA:
+            return map_key, TEXTURE_METADATA[key[len(map_key) + 1:]]
+    return None
 
 
 def convert_length(name: str, value: float, to_unit: str) -> float:
@@ -229,10 +277,28 @@ def _check_range(where: str, name: str, value: object) -> None:
             raise ConversionError(f"{where}: {name} = {number!r} is outside the OpenPBR range {low}, {high}")
 
 
+def _check_texture_metadata(key: str, value: object, meta: TextureMetadata, where: str) -> None:
+    """One `<map>_<key>` sampling-metadata parameter: two finite numbers, one finite number, or a
+    token of the kind's tokens."""
+
+    if meta.kind == "token":
+        if value not in meta.tokens:
+            raise ConversionError(f"{where}: {key} = {value!r} is not one of {', '.join(meta.tokens)}")
+        return
+    shape = "two numbers" if meta.kind == "float2" else "one number"
+    if meta.kind == "float2":
+        if not isinstance(value, (list, tuple)) or len(value) != 2:
+            raise ConversionError(f"{where}: {key} must be {shape}")
+    elif isinstance(value, (list, tuple)):
+        raise ConversionError(f"{where}: {key} must be {shape}")
+    _check_finite(f"{where}: {key}", value)
+
+
 def validate_parameters(params: Mapping[str, object], where: str = "material") -> None:
     """Accept exactly OpenPBR: inputs with a value of their type inside their range, `map_<input>`
-    file paths, and `map_<input>_colorspace` tokens. Anything else is a ConversionError that names
-    the key, so a renderer-specific or misspelled parameter can never pass silently."""
+    file paths, the maps' `map_<input>_colorspace` tokens and `map_<input>_<key>` sampling
+    metadata, and the material's `description` and `tags`. Anything else is a ConversionError that
+    names the key, so a renderer-specific or misspelled parameter can never pass silently."""
 
     for key, value in params.items():
         if key.endswith("_colorspace"):
@@ -242,9 +308,21 @@ def validate_parameters(params: Mapping[str, object], where: str = "material") -
             if value not in COLORSPACES:
                 raise ConversionError(f"{where}: {key} = {value!r} is not a colour space token")
             continue
+        metadata = texture_metadata_of(key)
+        if metadata is not None:
+            _check_texture_metadata(key, value, metadata[1], where)
+            continue
         if key in MAP_SLOTS:
             if not isinstance(value, str) or not value:
                 raise ConversionError(f"{where}: {key} must be a file path")
+            continue
+        if key == DESCRIPTION:
+            if not isinstance(value, str):
+                raise ConversionError(f"{where}: {key} must be a string")
+            continue
+        if key == TAGS:
+            if not isinstance(value, (list, tuple)) or not all(isinstance(tag, str) for tag in value):
+                raise ConversionError(f"{where}: {key} must be an array of strings")
             continue
         spec = INPUTS.get(key)
         if spec is None:
@@ -288,8 +366,10 @@ def write_material_library(path, materials: Mapping[str, Mapping[str, object]], 
 
 
 __all__ = [
-    "CENTIMETRE", "COLOR3", "COLORSPACES", "DATA", "DATA_COLORS", "FLOAT", "INPUTS", "MAP_SLOTS",
-    "MICROMETRE", "NIT", "OPENPBR_VERSION", "SRGB", "TEXTURABLE", "VECTOR3", "ConversionError", "Input",
-    "convert_length", "default_colorspace", "default_material", "input_of_map", "length_from_metres",
-    "material_table_name", "validate_parameters", "write_material_library",
+    "CENTIMETRE", "COLOR3", "COLORSPACES", "DATA", "DATA_COLORS", "DESCRIPTION", "FLOAT", "INPUTS", "MAP_SLOTS",
+    "MICROMETRE", "NIT", "OPENPBR_VERSION", "SRGB", "TAGS", "TEXTURABLE", "TEXTURE_FILTERS", "TEXTURE_METADATA",
+    "TEXTURE_PROJECTIONS", "VECTOR3", "WRAP_MODES", "ConversionError", "Input", "TextureMetadata",
+    "convert_length", "default_colorspace", "default_material", "default_texture_metadata", "input_of_map",
+    "length_from_metres", "material_table_name", "texture_metadata_of", "validate_parameters",
+    "write_material_library",
 ]

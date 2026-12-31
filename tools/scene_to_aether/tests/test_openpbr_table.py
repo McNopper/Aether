@@ -87,6 +87,42 @@ def main() -> int:
                        "coat_ior", "thin_film_thickness", "geometry_normal"):
         expect(openpbr.default_colorspace(input_name) == openpbr.DATA, f"{input_name} is a data map")
 
+    # The sampling metadata of every map: the same keys, tokens and defaults in Python and in the C++
+    # loader. The tokens are the `token == "..."` comparisons of the three parsers in
+    # TextureSampling.hpp; the defaults are the member initializers of TextureRef in MaterialDesc.hpp;
+    # the kinds are the suffixes of textureMetadataKinds in MaterialKwTables.hpp.
+    sampling = (ROOT / "src" / "aether" / "types" / "TextureSampling.hpp").read_text(encoding="utf-8")
+    for parser, tokens in (("Wrap", openpbr.WRAP_MODES), ("Filter", openpbr.TEXTURE_FILTERS),
+                           ("Projection", openpbr.TEXTURE_PROJECTIONS)):
+        body = re.search(r"parseTexture%s\([^)]*\)\s*noexcept\s*\{(.*?)\n\}" % parser, sampling, re.S)
+        expect(body is not None, f"parseTexture{parser} not found")
+        expect(tuple(re.findall(r'token == "(\w+)"', body.group(1))) == tokens, f"parseTexture{parser} tokens differ from {tokens}")
+    cpp_kinds = re.findall(r'\{"(_\w+)",\s*\n?\s*"(\w+)",', header)
+    expect(cpp_kinds == [(f"_{meta.key}", meta.key) for meta in openpbr.TEXTURE_METADATA.values()],
+           f"C++ metadata kinds {cpp_kinds} != table {list(openpbr.TEXTURE_METADATA)}")
+    expect([meta.key for meta in openpbr.TEXTURE_METADATA.values()] == [
+        "uv_scale", "uv_rotation", "uv_translation", "wrap_u", "wrap_v", "filter", "projection"], "the seven metadata kinds")
+    desc_defaults = dict(re.findall(r"Vec2 (uvScale|uvTranslation)\{([^}]*)\}", desc))
+    cpp_floats = {name: tuple(float(v.strip().rstrip("Ff")) for v in text.split(",")) for name, text in desc_defaults.items()}
+    expect(cpp_floats.get("uvScale") == openpbr.TEXTURE_METADATA["uv_scale"].default == (1.0, 1.0), f"uv_scale default {cpp_floats.get('uvScale')}")
+    expect(cpp_floats.get("uvTranslation") == openpbr.TEXTURE_METADATA["uv_translation"].default == (0.0, 0.0), f"uv_translation default {cpp_floats.get('uvTranslation')}")
+    cpp_rotation = re.search(r"float uvRotation = ([^;]+);", desc)
+    expect(cpp_rotation is not None and float(cpp_rotation.group(1).rstrip("Ff")) == openpbr.TEXTURE_METADATA["uv_rotation"].default == 0.0, "uv_rotation default")
+    enum_tokens = {"Repeat": "repeat", "Clamp": "clamp", "Border": "border", "Mirror": "mirror", "Linear": "linear",
+                   "Nearest": "nearest", "UV": "uv", "Box": "box", "Sphere": "sphere", "Tube": "tube"}
+    for field, meta_key in (("wrapU", "wrap_u"), ("wrapV", "wrap_v"), ("filter", "filter"), ("projection", "projection")):
+        enum = re.search(rf"Texture\w+ {field} = Texture\w+::(\w+);", desc)
+        expect(enum is not None and enum_tokens.get(enum.group(1)) == openpbr.TEXTURE_METADATA[meta_key].default,
+               f"{field}: C++ default {enum.group(1) if enum else None}, table {openpbr.TEXTURE_METADATA[meta_key].default}")
+    expect("std::vector<std::string> tags;" in desc, "MaterialDesc carries tags")
+    expect(openpbr.default_texture_metadata("map_base_color") == {
+        "map_base_color_uv_scale": (1.0, 1.0), "map_base_color_uv_rotation": 0.0, "map_base_color_uv_translation": (0.0, 0.0),
+        "map_base_color_wrap_u": "repeat", "map_base_color_wrap_v": "repeat", "map_base_color_filter": "linear",
+        "map_base_color_projection": "uv"}, "the identity lookup")
+    expect(openpbr.texture_metadata_of("map_subsurface_radius_scale_uv_scale") == ("map_subsurface_radius_scale", openpbr.TEXTURE_METADATA["uv_scale"]),
+           "the longest map key wins over a shorter prefix")
+    expect(openpbr.texture_metadata_of("map_subsurface_radius_scale") is None, "a map key is not metadata")
+
     # Lengths change their unit only through the two conversions, and by the physical length.
     expect(math.isclose(openpbr.convert_length("transmission_depth", 2.0, "m"), 0.02, rel_tol=1.0e-12), "2 cm are 0.02 m")
     expect(math.isclose(openpbr.convert_length("thin_film_thickness", 0.5, "nm"), 500.0, rel_tol=1.0e-12), "0.5 um are 500 nm")
@@ -133,11 +169,45 @@ def main() -> int:
             raise AssertionError(f"{key} = {value!r} was accepted")
     openpbr.validate_parameters({"geometry_normal": [0.0, 0.0, 0.0], "specular_ior": 1.0})  # the unperturbed vector; an IOR of 1
 
-    # A written library is the table it was written from.
+    # The sampling metadata of every map validates, with every token; so do the material's
+    # description and tags. A bad token, a wrong type and a metadata key without its map are refused
+    # by name, exactly like a bad colour space or an unknown input.
+    every_meta = {f"{map_key}_{meta.key}": meta.default for map_key in sorted(openpbr.MAP_SLOTS) for meta in openpbr.TEXTURE_METADATA.values()}
+    openpbr.validate_parameters(every_meta)
+    openpbr.validate_parameters({"description": "Red checker ball with a clear coat", "tags": ["props", "checker"]})
+    openpbr.validate_parameters({"tags": []})
+    nondefault = {"map_base_color_uv_scale": [4.0, 2.0], "map_base_color_uv_rotation": -37.5, "map_base_color_uv_translation": [0.1, 0.9],
+                  "map_base_color_wrap_u": "clamp", "map_base_color_wrap_v": "border", "map_orm_wrap_v": "mirror",
+                  "map_base_color_filter": "nearest", "map_thin_film_ior_projection": "box", "map_orm_projection": "sphere",
+                  "map_subsurface_radius_scale_projection": "tube"}
+    openpbr.validate_parameters(nondefault)
+    for token, meta_key in [(t, "wrap_u") for t in openpbr.WRAP_MODES] + [(t, "wrap_v") for t in openpbr.WRAP_MODES] + \
+                          [(t, "filter") for t in openpbr.TEXTURE_FILTERS] + [(t, "projection") for t in openpbr.TEXTURE_PROJECTIONS]:
+        openpbr.validate_parameters({"map_base_color": "c.png", f"map_base_color_{meta_key}": token})
+    for key, value in (
+        ("map_base_color_uv_scale", 2.0), ("map_base_color_uv_scale", [1.0]), ("map_base_color_uv_scale", [1.0, 2.0, 3.0]),
+        ("map_base_color_uv_scale", [1.0, "x"]), ("map_base_color_uv_scale", float("nan")), ("map_base_color_uv_rotation", [10.0]),
+        ("map_base_color_uv_rotation", "10"), ("map_base_color_uv_rotation", float("inf")), ("map_base_color_uv_translation", 0.5),
+        ("map_base_color_wrap_u", "tile"), ("map_base_color_wrap_u", "Repeat"), ("map_base_color_wrap_u", 1),
+        ("map_base_color_wrap_v", ["mirror"]), ("map_base_color_filter", "cubic"), ("map_base_color_filter", ["nearest"]),
+        ("map_base_color_projection", "planar"), ("map_base_color_projection", {"kind": "box"}), ("map_orm_filter", "point"),
+        ("map_bogus_uv_scale", [2.0, 2.0]), ("base_color_wrap_u", "clamp"), ("map_geometry_thin_walled_projection", "box"),
+        ("description", 7), ("description", ["a", "b"]), ("tags", "props"), ("tags", 3), ("tags", ["props", 3]), ("tags", {"a": "b"}),
+    ):
+        try:
+            openpbr.validate_parameters({**openpbr.default_material(), key: value}, "material 'X'")
+        except ConversionError as error:
+            expect(key in str(error), f"{key}: the refusal does not name the key: {error}")
+        else:
+            raise AssertionError(f"{key} = {value!r} was accepted")
+
+    # A written library is the table it was written from, including the metadata keys, description and tags.
     materials = {"Plain": dict(openpbr.default_material()), "Name needs \"quotes\"": {"base_color": [0.1, 0.2, 0.3], "transmission_depth": 2.0},
                  "Textured": {"map_coat_color": "coat.png", "map_coat_color_colorspace": "srgb_rec709_scene",
                               "map_specular_ior": "ior.png", "map_subsurface_radius": "radius.exr",
-                              "map_emission_luminance": "lum.png", "emission_luminance": 4.0}}
+                              "map_emission_luminance": "lum.png", "emission_luminance": 4.0},
+                 "Tagged": {"description": "Red checker ball with a clear coat", "tags": ["props", "checker"],
+                            "map_base_color": "checker.png", **nondefault}}
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "lib.materials.toml"
         openpbr.write_material_library(path, materials)

@@ -2,12 +2,14 @@
 #define AETHER_FORMAT_MATERIALKWTABLES_HPP
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <slang-math/slang-math.hpp>
 #include <string_view>
 #include <toml++/toml.hpp>
 
+#include "aether/format/toml_readers.hpp"
 #include "aether/types/MaterialDesc.hpp"
 
 namespace aether::format {
@@ -194,6 +196,87 @@ inline constexpr KwTable<ColorSpaceSetter, 41> colorspaceSetters{{
     {"map_thin_film_weight_colorspace", {&MaterialDesc::map_thin_film_weight, "map_thin_film_weight"}},
     {"map_thin_film_thickness_colorspace", {&MaterialDesc::map_thin_film_thickness, "map_thin_film_thickness"}},
     {"map_thin_film_ior_colorspace", {&MaterialDesc::map_thin_film_ior, "map_thin_film_ior"}},
+}};
+
+/// One kind of per-map texture metadata (TextureRef). A key is a texture-path key plus the
+/// kind's suffix: `map_base_color_uv_scale`. The kinds pair with the texture-path table the way
+/// the colorspace table does, by construction: a suffix behind a key that is not in
+/// `texturePathSetters` is not a key of the format (applyKw reports it as unknown).
+struct TextureMetadataKind {
+    std::string_view suffix; ///< appended to a `map_X` key, with the leading underscore
+    std::string_view label;  ///< the kind's name in messages, e.g. "uv_scale"
+    /// Applies `value` to `ref`. Sets `applied` to false when the value is not of the kind's
+    /// type (two numbers, a number, or a known token) and leaves the default in place.
+    void (*set)(TextureRef& ref, const toml::node& value, bool& applied);
+};
+
+/// The seven kinds of per-map texture metadata: the UV transform, the wrap modes, the filter
+/// and the projection (Aether README, Texture conventions). Their defaults are the identity
+/// lookup, the ones of a default-constructed TextureRef.
+inline constexpr std::array<TextureMetadataKind, 7> textureMetadataKinds{{
+    {"_uv_scale",
+     "uv_scale",
+     [](TextureRef& ref, const toml::node& value, bool& applied) {
+         if (const auto v = asVec2(value)) {
+             ref.uvScale = *v;
+         } else {
+             applied = false;
+         }
+     }},
+    {"_uv_rotation",
+     "uv_rotation",
+     [](TextureRef& ref, const toml::node& value, bool& applied) {
+         if (const auto f = asFloat(value)) {
+             ref.uvRotation = *f;
+         } else {
+             applied = false;
+         }
+     }},
+    {"_uv_translation",
+     "uv_translation",
+     [](TextureRef& ref, const toml::node& value, bool& applied) {
+         if (const auto v = asVec2(value)) {
+             ref.uvTranslation = *v;
+         } else {
+             applied = false;
+         }
+     }},
+    {"_wrap_u",
+     "wrap_u",
+     [](TextureRef& ref, const toml::node& value, bool& applied) {
+         if (const auto w = parseTextureWrap(value.value_or<std::string>(""))) {
+             ref.wrapU = *w;
+         } else {
+             applied = false;
+         }
+     }},
+    {"_wrap_v",
+     "wrap_v",
+     [](TextureRef& ref, const toml::node& value, bool& applied) {
+         if (const auto w = parseTextureWrap(value.value_or<std::string>(""))) {
+             ref.wrapV = *w;
+         } else {
+             applied = false;
+         }
+     }},
+    {"_filter",
+     "filter",
+     [](TextureRef& ref, const toml::node& value, bool& applied) {
+         if (const auto f = parseTextureFilter(value.value_or<std::string>(""))) {
+             ref.filter = *f;
+         } else {
+             applied = false;
+         }
+     }},
+    {"_projection",
+     "projection",
+     [](TextureRef& ref, const toml::node& value, bool& applied) {
+         if (const auto p = parseTextureProjection(value.value_or<std::string>(""))) {
+             ref.projection = *p;
+         } else {
+             applied = false;
+         }
+     }},
 }};
 
 /// Colour keywords (3-element arrays). Aether records colors verbatim in the

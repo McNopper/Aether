@@ -3,9 +3,11 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "aether/types/Math.hpp"
 #include "aether/types/TextureColorSpace.hpp"
+#include "aether/types/TextureSampling.hpp"
 
 namespace aether {
 
@@ -27,10 +29,29 @@ enum class MaterialColorSpace : std::uint8_t {
 };
 
 /// A texture map reference: file path (relative to the material-library directory) plus the
-/// source color space (ColorInterop interop ID) the consumer must decode from.
+/// source color space (ColorInterop interop ID) the consumer must decode from, and the map's
+/// sampling metadata.
+///
+/// The metadata is format-level like the color space, never an OpenPBR input: it says how the
+/// map is looked up, not what the input's value is. Every key is `map_X` + the suffix shown;
+/// the defaults are the identity lookup (the mesh texture coordinates, sampled as before these
+/// keys existed). Aether records the values verbatim; the consumer applies them.
 struct TextureRef {
     std::string path;
     TextureColorSpace colorSpace = TextureColorSpace::SrgbRec709Scene;
+
+    // ── UV transform (Blender Mapping semantics): p' = translation + Rot(rotation) * (scale * p) ──
+    Vec2 uvScale{1.0F, 1.0F};       ///< `map_X_uv_scale`, default [1, 1]
+    float uvRotation = 0.0F;        ///< `map_X_uv_rotation`, degrees, counter-clockwise in UV space, default 0
+    Vec2 uvTranslation{0.0F, 0.0F}; ///< `map_X_uv_translation`, default [0, 0]
+
+    // ── sampling ──
+    TextureWrap wrapU = TextureWrap::Repeat;      ///< `map_X_wrap_u`, default "repeat"
+    TextureWrap wrapV = TextureWrap::Repeat;      ///< `map_X_wrap_v`, default "repeat"
+    TextureFilter filter = TextureFilter::Linear; ///< `map_X_filter`, default "linear"
+
+    // ── projection: where the texture coordinates come from, before the UV transform ──
+    TextureProjection projection = TextureProjection::UV; ///< `map_X_projection`, default "uv"
 
     [[nodiscard]] bool empty() const noexcept { return path.empty(); }
 };
@@ -46,8 +67,9 @@ inline constexpr float kNanometresPerOpenPbrThickness = 1000.0F; ///< thin_film_
 ///
 /// Every material parameter field is an OpenPBR Surface 1.1.2 input with its OpenPBR name, type,
 /// default and unit; the specification's Parameter reference is the contract. The non-parameter
-/// fields (`model`, `inputColorSpace`, `description` and the texture maps) are library metadata and
-/// never affect shading as OpenPBR inputs (`description` is pure agent context, like SceneMeta).
+/// fields (`model`, `inputColorSpace`, `description`, `tags` and the texture maps) are library
+/// metadata and never affect shading as OpenPBR inputs (`description` and `tags` are pure agent
+/// context, like SceneMeta).
 ///
 /// Color-valued fields (base_color, specular_color, …) are stored in the space
 /// declared by `inputColorSpace`; non-color data (subsurface_radius_scale,
@@ -130,13 +152,17 @@ struct MaterialDesc {
     /// One-line agent-readable description from the material table's `description`
     /// key (default empty). Renderers never read it; it never changes shading.
     std::string description;
+    /// Free-form labels from the material table's `tags` key, an array of strings
+    /// (default empty). Agent-legible metadata like `description`: renderers never
+    /// read it; it never changes shading.
+    std::vector<std::string> tags;
 
     // ── input color space of the color values and color textures ───────────
     /// Applies to all color-valued fields above and all color texture maps
     /// below — a single material never mixes color spaces.
     MaterialColorSpace inputColorSpace = MaterialColorSpace::LinRec709;
 
-    // ── texture maps (path + source color space) ───────────────────────────
+    // ── texture maps (path + source color space + sampling metadata) ───────
     // A texture attaches to an OpenPBR input: the key is `map_` followed by the input's OpenPBR
     // name, and a bound texture replaces the input's value, as a connected image does in MaterialX.
     // Every OpenPBR input takes a map except the boolean geometry_thin_walled. The one key that
@@ -145,7 +171,9 @@ struct MaterialDesc {
     // historical bindless slots of the consumer; the remaining twenty-three follow, in the order
     // of the specification. A colour map defaults to the sRGB Rec.709 encoding unless the input
     // is data (subsurface_radius_scale is a color3 of mean-free-path multipliers, never
-    // color-converted); every other map is data.
+    // color-converted); every other map is data. Each map carries its sampling metadata
+    // (TextureRef): `_uv_scale`, `_uv_rotation`, `_uv_translation`, `_wrap_u`, `_wrap_v`, `_filter`
+    // and `_projection` keys, see MaterialKwTables.hpp.
     TextureRef map_base_color{"", TextureColorSpace::SrgbRec709Scene};
     TextureRef map_geometry_normal{"", TextureColorSpace::Data};    ///< geometry_normal
     TextureRef map_orm{"", TextureColorSpace::Data};                ///< specular_roughness (G) and base_metalness (B)
