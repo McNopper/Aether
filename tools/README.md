@@ -1416,6 +1416,24 @@ then runs the unit tests with `LLVM_PROFILE_FILE` set, merges the profiles with 
 prints the `llvm-cov report` of `src/` for every test binary that CTest lists (`--show` prints the
 annotated sources instead). The LLVM tools are looked up next to the compiler first.
 
+### check_mermaid.mjs
+
+The diagram gate. `tools/mermaid/` pins Mermaid 13 (`package.json`, `package-lock.json`); install
+it once with `npm ci` in that directory. The script parses and renders every Mermaid block of
+the tracked Markdown files of the repository with Mermaid v13 and the grid layout, so a diagram
+that does not render fails before it is pushed.
+
+```text
+node tools/mermaid/check_mermaid.mjs ..            # the whole repository
+node tools/mermaid/check_mermaid.mjs .. --only=<file:line substring>   # a subset
+node tools/mermaid/check_mermaid.mjs .. --svg=<dir>                   # also write the rendered SVGs
+```
+
+Output: one line per block (`OK` or `FAIL` with the parser message and the block's file and line),
+then the counts. Exit codes: 0 clean, 1 a block failed, 2 usage or an unclosed fence. The CI lint
+job runs it as the step "Mermaid diagrams (v13)"; ctest registers it as `test_mermaid` (label
+`analysis`) where Node and the install exist.
+
 ## References
 
 - **OpenPBR Surface** — Academy Software Foundation.

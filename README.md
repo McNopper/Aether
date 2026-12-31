@@ -215,9 +215,10 @@ Measured clean-tree counts (2026-12-27, with pier-city local stress files moved 
 repository and no `skip-worktree` entries): full Windows `ctest` **217/217 passed, 0 failed,
 0 skipped** (18.91 s; 215 non-`analysis` tests plus `test_tidy` and `test_arch`, 0 warnings build),
 at a time when `test_arch` still depended on a per-user engine. Since the engines are vendored,
-hosted CI registers the 215 non-`analysis` tests plus `test_tidy`, `test_arch` and
-`test_docs_refs` (218 entries, 215 on `-LE analysis`); `test_dead` needs the sibling checkouts
-and is not registered there. Windows runs `test_tidy` and Linux skips it by its
+a checkout registers the 215 non-`analysis` tests plus `test_tidy`, `test_arch` and
+`test_docs_refs` (218 entries, 215 on `-LE analysis`), plus `test_mermaid` where Node and the
+Mermaid install exist (`npm ci` in `tools/mermaid`) and `test_dead` where the sibling checkouts
+exist. Windows runs `test_tidy` and Linux skips it by its
 exit-77 contract. Historical note: the earlier
 `v1.2.3-pre-alpha` 227/227 local count included
 10 untracked local pier-city tests and 2 overlay-only CLI tests registered through a local
