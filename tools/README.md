@@ -27,6 +27,7 @@ Blender has no OpenPBR surface. The intended workflow with Blender is therefore:
 | [`obj_bounds.py`](#obj-bounds-obj_boundspy) | Compute the bounding box of an OBJ file as a `bounds` block |
 | [`omm_bake.py`](#opacity-micromap-baker-omm_bakepy) | Bake an opacity micromap from an OBJ file and an opacity texture |
 | [`test_scenes.py`](#test-scenes-test_scenespy) | Generate deterministic test scenes in headless Blender |
+| [`gen_openpbr_probe.py`](#openpbr-parity-probe-suite-gen_openpbr_probepy) | Generate the OpenPBR parity-probe scenes: a checkered sweep and one shader ball per material and lighting |
 | [Repository checks](#repository-checks) | Architecture, documentation references, dead code, clang-tidy and coverage scripts |
 
 The scripts run with Python 3.11 or newer; `tools/omm_bake.py` needs the `tomllib` module that
@@ -1225,6 +1226,41 @@ positions at the listed frames). Repeated runs of the same scene give the same b
 
 The three camera scenes take the `meadow_64spp_8bounce` render preset and switch the camera export
 on, because a factory-empty scene has no lights and the direct-light preset would render black.
+
+## OpenPBR parity probe suite: `gen_openpbr_probe.py`
+
+Generates the OpenPBR 1.1.2 parity-probe suite: a checkered studio sweep and, per scene, one shader
+ball that carries a single material under test, each under four lighting configurations (IBL on or
+off × analytic light on or off). The script reads no input and needs Pillow; repeated runs give the
+same files. The committed suite in `assets/` is produced this way.
+
+```text
+python tools/gen_openpbr_probe.py [assets_dir]
+```
+
+`assets_dir` is the output directory; it is created when it does not exist and its files are
+overwritten. Without it the suite goes into `assets/` of the repository the script belongs to,
+derived from the script's own location and independent of the current directory. There is no
+other option: the first argument is always the output directory.
+
+| Output | Content |
+|--------|---------|
+| `checker.png` | A sharp 2 × 2 checker (256 px, 128 px tiles): the base-color map of the sweep |
+| `probe_sweep.obj` | The studio sweep, one bent plane (flat floor, circular bend, vertical backdrop) with arc-length UVs, so the checker squares are square in world space |
+| `probe.materials.toml` | `CheckerRig`, `NeutralPlastic` and the 26 probe materials: 18 single-parameter materials (`s_*`) and 8 combinations (`c_*`) |
+| `probe_calibration__<config>.scene.toml` | The sweep alone, once per lighting configuration: the baseline |
+| `probe_<material>__<config>.scene.toml` | 26 materials × 4 configurations = 104 scenes: the sweep plus the shader ball, scaled 2×, with the material under test on its `BallSurface` group and `NeutralPlastic` on the other groups |
+| `probe_env_only.scene.toml` | The environment map without geometry (4 samples per pixel, depth 1): the alignment baseline |
+
+`<config>` is `ibl_only`, `analytic_only`, `both` or `neither`: 109 scenes in total. All scenes but
+the last render at 256 samples per pixel with `max_depth = 12` and the ACES tonemapper; the IBL
+configurations reference `bonifacio_aragon_stairs.exr` and the analytic configurations add one
+rectangular 60-nit key light. The hero scenes link `assets/shader_ball.obj` by name instead of
+copying it, so the suite belongs next to that file and the environment map.
+
+Exit codes: 0 after the summary (`wrote probe suite into <assets_dir>` and the counts) is printed;
+1 with a traceback when Pillow is missing or an output file cannot be written. The script has no
+`--help` and no test of its own.
 
 ## Python tests
 

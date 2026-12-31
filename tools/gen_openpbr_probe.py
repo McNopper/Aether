@@ -18,7 +18,8 @@ import math
 import os
 import sys
 
-AETHER = r"C:\Development\GitHub\Aether"
+# The repository root is the parent of tools/, the directory of this script.
+AETHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(AETHER, "assets")
 MATLIB = "probe.materials.toml"
 ENV = "bonifacio_aragon_stairs.exr"  # assets-dir linked (resolved scene dir, then assets)
