@@ -146,6 +146,15 @@ def main() -> int:
                "CLI approximation report")
         conversion_report = json.loads((root / "cli_materials.scene.conversion.json").read_text())
         expect(conversion_report["materials_converted"] == 1, "CLI conversion report count")
+        # --convert-materials into a directory that does not exist yet: the library is the
+        # first write, so the directory is created before it and not by write_scene later.
+        nested = root / "nested" / "deeper"
+        expect(not nested.exists(), "nested output directory does not exist yet")
+        nested_output = nested / "cli_nested.scene.toml"
+        result = gltf_main([str(source), str(nested_output), "--camera", "Camera", "--convert-materials"])
+        expect(result == 0, "CLI converts materials into a directory that does not exist yet")
+        expect(nested_output.is_file(), "nested scene output")
+        expect((nested / "cli_nested.materials.toml").is_file(), "nested material library output")
         hierarchy_source = root / "hierarchy.glb"
         make_fixture(hierarchy_source, hierarchy_shear=True)
         try:
@@ -154,7 +163,7 @@ def main() -> int:
             expect("shear" in str(error) or "non-TRS" in str(error), "hierarchy-induced shear rejection")
         else:
             raise AssertionError("glTF hierarchy-induced shear was accepted")
-    print("gltf_to_aether: 26 checks passed")
+    print("gltf_to_aether: 30 checks passed")
     return 0
 
 

@@ -260,6 +260,9 @@ def write_material_library(conversions: list[MaterialConversion], output: Path,
         report["materials"].append({"name": conversion.source_name,
                                     "approximations": conversion.approximations,
                                     "bake_operations": [request.kind for request in conversion.requests]})
+    # Like write_scene and write_default_openpbr: create the output directory only after every
+    # conversion passed above, so a refused one leaves nothing behind, not even a directory.
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8", newline="\n")
     report_path = output.with_suffix(".report.json")
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

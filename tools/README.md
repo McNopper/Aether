@@ -944,9 +944,9 @@ to the scene and with their color space (`map_base_color`, `map_orm`, `map_geome
 next to the scene and loaded from it; `<name>.materials.report.json` lists every material with its
 `approximations` (`feature` and `choice`; an `occlusionTexture` is reported, not applied) and its
 `bake_operations`; `<name>.scene.conversion.json`, written by every run, counts
-`materials_converted`. `<name>` is the stem of the scene file. With `--convert-materials` the
-output directory has to exist already, because the library is written before the scene would create
-it, and an existing `<name>.materials.toml` is refused.
+`materials_converted`. `<name>` is the stem of the scene file. The output directory is created
+when it does not exist yet, with and without `--convert-materials`; an existing
+`<name>.materials.toml` is refused.
 
 | Flag | Effect |
 |------|--------|
@@ -1387,11 +1387,13 @@ Importing the module writes nothing. `--help` and `--dry-run` need no Pillow; a 
 | `probe_<material>__<config>.scene.toml` | 26 materials × 4 configurations = 104 scenes: the sweep plus the shader ball, scaled 2×, with the material under test on its `BallSurface` group and `NeutralPlastic` on the other groups |
 | `probe_env_only.scene.toml` | The environment map without geometry (4 samples per pixel, depth 1): the alignment baseline |
 
-`<config>` is `ibl_only`, `analytic_only`, `both` or `neither`: 109 scenes in total. All scenes but
-the last render at 256 samples per pixel with `max_depth = 12` and the ACES tonemapper; the IBL
-configurations reference `bonifacio_aragon_stairs.exr` and the analytic configurations add one
-rectangular 60-nit key light. The hero scenes link `assets/shader_ball.obj` by name instead of
-copying it, so the suite belongs next to that file and the environment map.
+`<config>` is `ibl_only`, `analytic_only`, `both` or `neither`: 109 scenes in total. Every scene
+selects the ACES tone mapper with an inline `[tonemap] tonemapper = "aces"`, the one key that
+`[tonemap]` has ([Settings sections](../README.md#settings-sections)). All scenes but the last
+render at 256 samples per pixel with `max_depth = 12`; the IBL configurations reference
+`bonifacio_aragon_stairs.exr` and the analytic configurations add one rectangular 60-nit key light.
+The hero scenes link `assets/shader_ball.obj` by name instead of copying it, so the suite belongs
+next to that file and the environment map.
 
 Exit codes: 0 after the suite is written and the summary (`wrote probe suite into <dir>` and the
 counts) is printed, or after a dry run prints `dry run: would write <n> files into <dir>; nothing is
@@ -1427,7 +1429,8 @@ explicit OpenPBR mapping and an unbound mesh through the library and through the
 accessors, the UV orientation, slot renaming with `--material-map`, the camera, the
 `KHR_lights_punctual` units and range, the default material for unbound faces, that no glTF PBR
 factor leaks into the scene, `--convert-materials` (the library written, `baseColorFactor` and
-`metallicFactor` mapped, the two reports written) and the rejection of a hierarchy-induced shear. `tools/gltf_to_aether/tests/test_materials.py` converts
+`metallicFactor` mapped, the two reports written, the scene and the library written into a
+directory that did not exist yet) and the rejection of a hierarchy-induced shear. `tools/gltf_to_aether/tests/test_materials.py` converts
 synthetic materials over placeholder texture files, without a scene: the direct maps of a textured
 metal with their color spaces and a written library read back; an `MSFT_texture_dds` source and the
 same-stem DDS fallback of `--prefer-dds`; transmission with a volume (the attenuation color,

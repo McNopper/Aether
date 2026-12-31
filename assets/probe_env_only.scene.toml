@@ -14,4 +14,4 @@ ev100 = 0.0
 exposure_compensation_ev = 0.0
 focus_distance = 10.0
 [tonemap]
-tonomapper = "aces"
+tonemapper = "aces"

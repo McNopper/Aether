@@ -178,7 +178,7 @@ def calibration_scene(ibl: bool, analytic: bool) -> str:
         lines.append(f'environment_map = "{ENV}"\n')
     lines.append("environment_unit_nits = 1.0\n")
     lines.append("[camera]\ntranslate = [0.0, 3.5, -13.0]\nrotate_x = -8.0\nrotate_y = 180.0\nvertical_field_of_view = 50.0\nev100 = 0.0\nexposure_compensation_ev = 0.0\nfocus_distance = 13.0\n")
-    lines.append('[tonemap]\ntonomapper = "aces"\n\n')
+    lines.append('[tonemap]\ntonemapper = "aces"\n\n')
     lines.append('[[mesh]]\nname = "sweep"\npath = "probe_sweep.obj"\n\n')
     lines.append('[[instance]]\nid = "sweep"\nmesh = "sweep"\nmaterial = "CheckerRig"\n')
     if analytic:
@@ -193,7 +193,7 @@ def hero_scene(name: str, ibl: bool, analytic: bool) -> str:
         lines.append(f'environment_map = "{ENV}"\n')
     lines.append("environment_unit_nits = 1.0\n")
     lines.append("[camera]\ntranslate = [0.0, 3.5, -13.0]\nrotate_x = -8.0\nrotate_y = 180.0\nvertical_field_of_view = 50.0\nev100 = 0.0\nexposure_compensation_ev = 0.0\nfocus_distance = 13.0\n")
-    lines.append('[tonemap]\ntonomapper = "aces"\n\n')
+    lines.append('[tonemap]\ntonemapper = "aces"\n\n')
     lines.append('[[mesh]]\nname = "sweep"\npath = "probe_sweep.obj"\n\n')
     lines.append('[[mesh]]\nname = "hero"\npath = "shader_ball.obj"\n\n')
     lines.append('[[instance]]\nid = "sweep"\nmesh = "sweep"\nmaterial = "CheckerRig"\n\n')
@@ -208,7 +208,7 @@ def env_only_scene() -> str:
     return ('material_libraries = []\n[render]\nsamples_per_pixel = 4\nmax_depth = 1\nworking_color_space = "lin_rec709_scene"\n'
             f'environment_map = "{ENV}"\nenvironment_unit_nits = 1.0\n'
             "[camera]\ntranslate = [0.0, 0.0, 0.0]\nrotate_x = 0.0\nrotate_y = 0.0\nvertical_field_of_view = 90.0\nev100 = 0.0\nexposure_compensation_ev = 0.0\nfocus_distance = 10.0\n"
-            '[tonemap]\ntonomapper = "aces"\n')
+            '[tonemap]\ntonemapper = "aces"\n')
 
 
 def suite_files() -> list[tuple[str, str]]:

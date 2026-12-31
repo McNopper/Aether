@@ -1,4 +1,4 @@
-"""Import glTF 2.0 scene data, never its metallic-roughness material parameters."""
+"""Import glTF 2.0 scenes into the shared Aether IR and writer; with --convert-materials every glTF material becomes a best-approximation OpenPBR Surface 1.1.2 material."""
 
 from __future__ import annotations
 

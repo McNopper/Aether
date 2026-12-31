@@ -13,7 +13,7 @@ ev100 = 0.0
 exposure_compensation_ev = 0.0
 focus_distance = 13.0
 [tonemap]
-tonomapper = "aces"
+tonemapper = "aces"
 
 [[mesh]]
 name = "sweep"
