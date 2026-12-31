@@ -10,7 +10,7 @@ reference](README.md#file-format-reference), the tools in [tools/README.md](tool
 
 Aether has two layers. `aether/types` holds the plain data types and includes nothing else from
 this repository; `aether/format` holds the parsers and the CPU evaluation and consumes the types.
-Aether sits below Harmonia in the repository family, holds GPU-agnostic data only, and an
+Aether sits below Harmonia in the family, holds GPU-agnostic data only, and an
 include of a sibling repository (`harmonia/`, `theia/`, `hyperion/`) is a hard violation. There
 is no `include/` directory: the public headers live under `src/aether/` and are exported with
 `target_include_directories(aether PUBLIC src)`.
@@ -102,7 +102,7 @@ Includes inside one module are free; only the edge `aether/format -> aether/type
 
 | Module | Files | Role |
 |--------|-------|------|
-| `aether/types` | `SceneDesc.hpp`, `MaterialDesc.hpp`, `MeshData.hpp`, `OpacityMicromap.hpp`, `TextureColorSpace.hpp`, `Math.hpp` | Plain data structures: `SceneDesc` with its camera, mesh, instance, node, skin, morph, animation-track and light descriptors; `MaterialDesc` with every OpenPBR 1.1.2 input by name, default and unit; `MeshData`; `OpacityMicromapData`; the texture colour spaces; the slang-math aliases. No parser, no Vulkan |
+| `aether/types` | `SceneDesc.hpp`, `MaterialDesc.hpp`, `MeshData.hpp`, `OpacityMicromap.hpp`, `TextureColorSpace.hpp`, `Math.hpp` | Plain data structures: `SceneDesc` with its camera, mesh, instance, node, skin, morph, animation-track and light descriptors; `MaterialDesc` with every OpenPBR 1.1.2 input by name, default and unit; `MeshData`; `OpacityMicromapData`; the texture color spaces; the slang-math aliases. No parser, no Vulkan |
 | `aether/format` | `SceneParser`, `MaterialLibrary` with `MaterialKwTables.hpp`, `ObjImporter`, `OmmImporter`, `NodeGraph`, `SceneAnimator`, `Skinning`, `Morphing`, `toml_readers.hpp` | Parsers for every file type, the node-graph resolution and the CPU evaluation of animation, skinning and morph targets. External includes: toml++ and slang-math |
 
 ## The loading pipeline
@@ -200,7 +200,7 @@ the node graph again:
 | Morph targets | `evaluateMorphWeights`, `evaluateMorphWeightsAtTick`, then `deformMorphs` | the weights and the deformed vertices |
 
 Not evaluated on the CPU: textures (paths are recorded and Harmonia loads them), materials
-(values are clamped at load and recorded verbatim in the colour space of their library; the
+(values are clamped at load and recorded verbatim in the color space of their library; the
 consumer converts) and lights (validated, not converted). `validateSkinVertexCounts` and
 `validateMorphVertexCounts` run once at load time with the imported vertex counts.
 
@@ -251,7 +251,7 @@ vendored in `tools/`; the CI lint job runs it together with the documentation ga
 `test_docs_refs`. The output lines and the exit codes are the same in every repository and
 are described in Harmonia's `tools/README.md`.
 
-## Changing the architecture
+## Changing the contract
 
 1. Edit the `arch` block: the layers, the modules or the `allow` edges.
 2. Run `python tools/check_arch.py --diagram` to regenerate the two diagrams from the rules.
@@ -261,4 +261,4 @@ To draft a contract for a new structure, `python tools/check_arch.py --derive` w
 `ARCHITECTURE.md` from the include graph it measures. The procedure is the same in every
 repository of the family; [Harmonia's ARCHITECTURE.md][harmonia-change] describes it once.
 
-[harmonia-change]: https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md#how-to-change-the-contract
+[harmonia-change]: https://github.com/McNopper/Harmonia/blob/main/ARCHITECTURE.md#changing-the-contract

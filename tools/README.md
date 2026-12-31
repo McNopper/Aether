@@ -27,7 +27,7 @@ Blender has no OpenPBR surface. The intended workflow with Blender is therefore:
 | [`obj_bounds.py`](#obj-bounds-obj_boundspy) | Compute the bounding box of an OBJ file as a `bounds` block |
 | [`omm_bake.py`](#opacity-micromap-baker-omm_bakepy) | Bake an opacity micromap from an OBJ file and an opacity texture |
 | [`test_scenes.py`](#test-scenes-test_scenespy) | Generate deterministic test scenes in headless Blender |
-| [Repository checks](#repository-checks) | Architecture, dead code, clang-tidy and coverage scripts |
+| [Repository checks](#repository-checks) | Architecture, documentation references, dead code, clang-tidy and coverage scripts |
 
 The scripts run with Python 3.11 or newer; `tools/omm_bake.py` needs the `tomllib` module that
 Python 3.11 introduced.
@@ -138,8 +138,8 @@ blender --background --python-expr "import sys; sys.path.append('tools'); \
 | `tonemapper` | `omit` | Inline `[tonemap]` key: `aces`, `agx`, `reinhard`, `hable` or `omit` |
 | `post_tonemap_renderer` | `omit` | Inline `[post_tonemap]` key: `green_screen` or `omit` |
 | `post_tonemap_reference` | empty | `[post_tonemap]` preset reference |
-| `haze_density` | 0 | Inline `[haze] density`, in metres⁻¹. Written only together with `haze_height`; 0 leaves the section out |
-| `haze_height` | 0 | Inline `[haze] height`, in metres. Written only together with `haze_density`; 0 leaves the section out |
+| `haze_density` | 0 | Inline `[haze] density`, in meters⁻¹. Written only together with `haze_height`; 0 leaves the section out |
+| `haze_height` | 0 | Inline `[haze] height`, in meters. Written only together with `haze_density`; 0 leaves the section out |
 | `meta_title` | empty | `[meta]` title; empty uses the export file name without its last suffix (`camera_orbit.scene.toml` gives `camera_orbit.scene`) |
 | `meta_description` | empty | `[meta]` description |
 
@@ -207,9 +207,9 @@ reads the node that feeds a material's output — through reroute nodes — thro
 table (`tools/scene_to_aether/openpbr.py`, pinned against the loader's keyword tables) and writes
 every parameter with its OpenPBR name, in OpenPBR's unit. A length keeps its physical size: Blender
 measures `transmission_depth` and `subsurface_radius` in scene units and the thin film in
-micrometres, and the export writes centimetres and micrometres. One deviation of Blender's node is
+micrometers, and the export writes centimeters and micrometers. One deviation of Blender's node is
 carried, not corrected: its `subsurface_radius` default of 1 is one scene unit where OpenPBR's 1 is
-one centimetre, so the exported value is what Blender renders.
+one centimeter, so the exported value is what Blender renders.
 
 **Factor sub-sockets.** Blender 5.4.0 Alpha (`c90c5498ec8d`) attaches no texture to an OpenPBR socket:
 `NodeSocketFloatFactor` is the class of the float inputs and exposes only the generic socket RNA,
@@ -223,7 +223,7 @@ result.
 What is exact, and is therefore exported:
 
 - an unlinked socket: its value;
-- `geometry_opacity` from the Alpha output of an image; a colour input from its Color output;
+- `geometry_opacity` from the Alpha output of an image; a color input from its Color output;
 - `geometry_normal` and `geometry_coat_normal` from the Color output through a tangent-space
   Normal Map node of strength 1 that names no UV layer, in either convention: in the OpenGL
   convention (the default) the image file is copied as it is; in the DirectX convention the exporter
@@ -248,20 +248,20 @@ does not resolve a frame): the image user's frame, offset, cyclic and auto-refre
 sequences and movies are refused as sources anyway. A `Vector` input fed by anything but an unnamed
 UV Map node is refused as well: it selects other coordinates.
 
-**Colour spaces.** Aether reads every map but those of the colour inputs as raw numbers (`data`, the
+**Color spaces.** Aether reads every map but those of the color inputs as raw numbers (`data`, the
 shared table's `default_colorspace`); `map_orm` is data too. Such a data map must come from an image
-whose colour space is Non-Color: an sRGB or linear-colour image on a data map is refused, naming the
-map and the image. A colour map keeps its image's colour space (`sRGB`, `Non-Color`, `Linear
-Rec.709`, `Linear Rec.2020`, `ACEScg`); any other colour space is refused.
+whose color space is Non-Color: an sRGB or linear-color image on a data map is refused, naming the
+map and the image. A color map keeps its image's color space (`sRGB`, `Non-Color`, `Linear
+Rec.709`, `Linear Rec.2020`, `ACEScg`); any other color space is refused.
 
 **Maps of lengths.** `transmission_depth`, `subsurface_radius` and `thin_film_thickness` have `map_*`
 keys, but Blender measures their sockets in scene units and converts no texture, while Aether reads
 the map in OpenPBR's unit. Such a map is exported only from a scene whose unit is that length's unit
-(a centimetre scene for the two distances); otherwise it is refused, naming the scene's unit scale.
+(a centimeter scene for the two distances); otherwise it is refused, naming the scene's unit scale.
 
 Anything else stops the export before the scene and the library are written: the error names every
 material and the node that has no exact equivalent - a Mapping node or a second UV map that selects
-other coordinates, a colour plugged straight into a float socket (Blender takes its luminance, an
+other coordinates, a color plugged straight into a float socket (Blender takes its luminance, an
 Aether map reads the red channel), a channel other than red, a math node, a Normal Map strength other
 than 1 or a Normal Map node in another space, a DirectX normal map Blender's writer does not write
 back exactly (a 16-bit PNG in 5.4.0 Alpha, [DirectX normal maps](#directx-normal-maps)), a map of
@@ -366,7 +366,7 @@ the same name next to its own library; this one is the Blender exporter's, with 
 `refused` (the graph has no exact equivalent; `refused` holds the message) or `skipped-non-openpbr`
 (another shader, or nothing, feeds the surface; `node` and `node_type` name it). An exported material
 lists its `textures` - the `map` key, the Blender `image`, its `source` file (or `packed` /
-`generated`), the `path` written and the colour space; a texture whose written file is not the image's
+`generated`), the `path` written and the color space; a texture whose written file is not the image's
 own carries its `conversion` with the `source`, the `target` and the `reason` (the OpenGL-convention
 copy of a DirectX normal map, [above](#directx-normal-maps)); `warnings`, `ignored_outputs`,
 `description` and `tags` are present when there are any. `library` names the library only when it was
@@ -638,8 +638,8 @@ already scales with its area. `tools/test_blender_lights.py` checks the law nume
 by 0.01 has 10⁴ times the irradiance.
 
 The factor belongs to a unit conversion of the *geometry*. A Blender file whose content is simply
-authored in centimetres, geometry and lights alike, is one consistent scene: it exports unchanged,
-because Aether treats one unit as one metre exactly as Blender does.
+authored in centimeters, geometry and lights alike, is one consistent scene: it exports unchanged,
+because Aether treats one unit as one meter exactly as Blender does.
 
 #### Area light size
 
@@ -681,7 +681,7 @@ these facts were checked on the installed Blender 5.3 (its USD light reader, usd
   applies it as the factor `2^exposure`. `color` is copied.
 - A USD cone half angle becomes `spot_size = 2 * angle`, the cone softness becomes `spot_blend`.
 - With `apply_unit_conversion_scale` on, the stage's `metersPerUnit` becomes a scale on the root
-  transforms. The imported scene is then in metres through `matrix_world`, and Cycles scales every
+  transforms. The imported scene is then in meters through `matrix_world`, and Cycles scales every
   area light by its object's world transform, so the lights have their USD size.
 
 The conversion is faithful to the stage's geometry and to the size of its lights, and to one power
@@ -700,13 +700,13 @@ scale 6.1585 under a root scale of 0.01):
 | Blender, and the exporter at the default `s` = 1 | 0.123 × 0.123 m | 599,420 |
 | the exporter with `source_meters_per_unit = 0.01` | 0.123 × 0.123 m | 59.94 |
 
-The last line is the stage's own lighting in metres. For that stage the export options are
+The last line is the stage's own lighting in meters. For that stage the export options are
 `source_meters_per_unit = 0.01` and the default efficacy; with USD's camera exposure kept (EV100 0)
 the exported numbers are USD's numbers. A normalized USD SphereLight still needs the scene's
 unit-conversion scale on its far-field intensity. USD defines `intensity` as base luminance and
 Normalize divides it by the sphere's surface area `4πr²`; the far-field luminous intensity is its
 luminance times projected area `πr²`, hence USD intensity / 4 in stage units. Converting the scene's
-distances to metres then multiplies candela/lumen by `metersPerUnit²` to preserve irradiance.
+distances to meters then multiplies candela/lumen by `metersPerUnit²` to preserve irradiance.
 Blender's imported `energy = intensity * π`, its point-light rule `I = energy / 4π`, and the
 exporter's `source_meters_per_unit` scale produce that result. The radius is not silently lost:
 the exporter reports its value after `source_meters_per_unit` and states that Aether uses an ideal
@@ -743,7 +743,7 @@ They never affect rendering.
 `material_libraries` entry a `kind = "material-library"` link. An environment map that comes from a
 preset is not linked, so the tables do not depend on the directory the scene is exported into.
 
-**Units.** Geometry is exported unscaled and Aether scenes are in metres. The exporter inspects
+**Units.** Geometry is exported unscaled and Aether scenes are in meters. The exporter inspects
 the scene's unit system and scale length, but its warning is added after the warnings have been
 reported, so the warning is not shown: a scene in imperial units or with a scale length other than
 1 exports silently at the wrong scale.
@@ -761,7 +761,7 @@ reported, so the warning is not shown: a scene in imperial units or with a scale
 
 `usd_to_aether` reads the composed stage through OpenUSD `pxr`, without Blender. The pipeline is
 **source importer → shared Aether IR → shared scene/OBJ writer**; the IR and writer also serve the
-glTF frontend. The IR uses metres, Y-up, −Z forward, xyzw quaternions and Aether's UV orientation.
+glTF frontend. The IR uses meters, Y-up, −Z forward, xyzw quaternions and Aether's UV orientation.
 
 ```bash
 python -m usd_to_aether input.usda out/scene.scene.toml --camera renderCam_mainCU --force
@@ -915,8 +915,8 @@ What it converts:
   are written as uint16 PNG with an explicit big-endian RGB/RGBA16 writer, so Pillow cannot silently
   reduce RGB16 to RGB8. The graph suite independently decodes the PNG bytes and checks every source
   code value.
-- `transmission_depth` and `subsurface_radius` are OpenPBR lengths in centimetres and
-  `thin_film_thickness` is in micrometres, exactly as the specification's Parameter reference defines
+- `transmission_depth` and `subsurface_radius` are OpenPBR lengths in centimeters and
+  `thin_film_thickness` is in micrometers, exactly as the specification's Parameter reference defines
   them, and the converter writes them unchanged: Aether stores every OpenPBR parameter with its
   OpenPBR name, type, default and unit, and a renderer that works in another unit converts when it
   loads the material. Active subsurface/thin-film materials materialize omitted defaults (1 cm and
@@ -1050,7 +1050,7 @@ python tools/test_obj_transform.py
 ```
 
 Covers the nine rotations on `v` and `vn` lines, translate and scale goldens, the byte-exact
-4 × 90° and 2 × 180° identities, CRLF preservation, extra vertex-colour columns, short `v` lines,
+4 × 90° and 2 × 180° identities, CRLF preservation, extra vertex-color columns, short `v` lines,
 safe in-place edits and the exact validation messages and exit codes.
 
 ## OBJ bounds: `obj_bounds.py`
@@ -1280,10 +1280,10 @@ The OpenPBR material script needs Blender 5.4 Alpha or newer (never 5.3 or earli
 specification and the node itself: every available socket of the node is an OpenPBR 1.1.2 input of
 the right kind and default; the capability probe finds no factor sub-socket in this build and is
 checked against a socket that exposes one; a parameter table built with the node and exported again
-is the same table; 2 cm and 0.35 um are the same physical lengths in a metre scene and in a
-centimetre scene; 35 node graphs that are not exact are refused, each refusal naming its node (the
+is the same table; 2 cm and 0.35 um are the same physical lengths in a meter scene and in a
+centimeter scene; 35 node graphs that are not exact are refused, each refusal naming its node (the
 graph shapes, 16 Image Texture settings, a Normal Map node on a named UV layer, sRGB and
-linear-colour images on data maps, maps of lengths, tangents), and a DirectX normal map referenced in
+linear-color images on data maps, maps of lengths, tangents), and a DirectX normal map referenced in
 place is refused because there is nowhere to write the flipped file; Blender material settings and
 linked Volume/Displacement/Thickness outputs are warnings that name the material; and through the
 real operator, the library is written with a material's `description`, its textures copied and
@@ -1321,7 +1321,7 @@ python tools/check_tidy.py [--db PATH] [--jobs N]
 python tools/coverage.py [--build DIR] [--skip-build] [--show]
 ```
 
-### `check_arch.py`
+### check_arch.py
 
 The document is the contract: the rules live in the `arch` block of `ARCHITECTURE.md`, and the
 script extracts the include graph of the sources and compares the two (see
@@ -1338,7 +1338,18 @@ one line per violation; a clean run ends with `architecture clean (...)`, naming
 | `--derive [--scan DIRS] [--out FILE]` | Draft an `ARCHITECTURE.md` from the measured include graph, written to a file or to stdout |
 | `--selftest` | Run the engine's own tests on synthetic fixtures in a temporary directory |
 
-### `check_dead.py`
+### check_docs_refs.py
+
+The vendored engine of the documentation-reference check (every repository of the family carries
+the same file). It reads every tracked Markdown file and reports two classes: a relative link
+whose target resolves to nothing is always a finding; a backticked, path-like token that names no
+tracked file is a warning, or a finding with `--strict`. The truth is the clean checkout
+(`git ls-files`), so `--local` is needed to accept generated artifacts. The settings live in
+`.check-docs-refs.toml` at the root: extensions and path prefixes that count as references,
+skipped files and directories, generated prefixes, and the sibling repositories whose paths are
+trusted. The check is registered as the CTest test `test_docs_refs` and runs in the CI lint job.
+
+### check_dead.py
 
 Three checks, each printed as `PASS` or `FAIL` with a count: `orphan-headers` (headers that no
 file includes), `never-compiled` (`.cpp` files that are in no compile database and that no CMake
@@ -1350,18 +1361,7 @@ A finding needs a look before anything is deleted. A justified finding is listed
 `tools/check_dead.exceptions`, one entry per line: `<check> <path-or-name> <reason>`. Real dead
 code is deleted instead.
 
-### `check_docs_refs.py`
-
-The vendored engine of the documentation-reference check (every repository of the family carries
-the same file). It reads every tracked Markdown file and reports two classes: a relative link
-whose target resolves to nothing is always a finding; a backticked, path-like token that names no
-tracked file is a warning, or a finding with `--strict`. The truth is the clean checkout
-(`git ls-files`), so `--local` is needed to accept generated artifacts. The settings live in
-`.check-docs-refs.toml` at the root: extensions and path prefixes that count as references,
-skipped files and directories, generated prefixes, and the sibling repositories whose paths are
-trusted. The check is registered as the CTest test `test_docs_refs` and runs in the CI lint job.
-
-### `check_tidy.py`
+### check_tidy.py
 
 Runs clang-tidy over every translation unit of `src/` and `tests/` in `build/compile_commands.json`
 (default database; `--db` overrides; `--jobs` sets the parallelism, by default the CPU count minus
@@ -1371,7 +1371,7 @@ Windows. Findings are classified like `.clang-tidy` does: `clang-diagnostic-*`, 
 and `bugprone-*` fail the run; `modernize-*`, `performance-*` and `portability-*` are counted in a
 summary. The full output is written to `build/clang_tidy.log`.
 
-### `coverage.py`
+### coverage.py
 
 Needs a configure with `-DAETHER_COVERAGE=ON` (a separate build directory keeps the main build
 untouched). Without `--skip-build` the script configures and builds the tree itself, in

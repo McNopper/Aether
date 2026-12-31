@@ -1,12 +1,12 @@
 # AGENTS.md — Aether
 
-Short orientation for coding agents that work in this repository. The complete documentation is
+Short orientation for coding agents working in this repository. The reference for people is
 the [README](README.md); this file points the way and lists the facts that are easy to get wrong.
 Roadmap, known limitations and release rules are in [PLAN.md](PLAN.md).
 
-## What this repo is
+## What this repository is
 
-**Aether** is the **file-format library** of a five-repository rendering pipeline. It defines
+**Aether** is the **file-format library** of a five-repository family. It defines
 scenes, materials, cameras, presets (TOML) and the asset loaders, and it evaluates animation,
 skinning and morph targets on the CPU. It holds **GPU-agnostic** data only: no renderer code, no
 Vulkan, no GPU-optimized layouts.
@@ -18,10 +18,10 @@ config:
 ---
 flowchart LR
     SM["slang-math<br/>math"]@{ row: 2, column: 1 }
-    A["<b>Aether</b><br/>file format (this repo)"]@{ row: 2, column: 2 }
-    H["Harmonia<br/>shared Vulkan lib"]@{ row: 3, column: 3 }
-    Hy["Hyperion<br/>offline path tracer<br/>reference renderer"]@{ row: 2, column: 4 }
-    T["Theia<br/>real-time path tracer"]@{ row: 4, column: 4 }
+    A["<b>Aether</b><br/>file format (this repository)"]@{ row: 2, column: 2 }
+    H["Harmonia<br/>shared Vulkan library"]@{ row: 3, column: 3 }
+    Hy["Hyperion<br/>offline path tracer · reference renderer"]@{ row: 2, column: 4 }
+    T["Theia<br/>real-time renderer"]@{ row: 4, column: 4 }
     SM --> A
     SM --> H
     A --> H
@@ -52,12 +52,12 @@ flowchart LR
 ## Assets
 
 `assets/` is the canonical asset tree; the CMake variable `AETHER_ASSETS_DIR` points at it. Files
-are TOML with keys spelled in full words. Material colours are linear, in the library's
+are TOML with keys spelled in full words. Material colors are linear, in the library's
 `colorspace` (`lin_rec709_scene` default, `lin_rec2020_scene` or `lin_ap1_scene`); Aether records
-them verbatim and the consumer converts to the working colour space.
+them verbatim and the consumer converts to the working color space.
 
 - **OpenPBR Surface 1.1.2 verbatim — name, type, default and unit.** Units: `transmission_depth`
-  and `subsurface_radius` in centimetres, `thin_film_thickness` in micrometres (0.5 µm default),
+  and `subsurface_radius` in centimeters, `thin_film_thickness` in micrometers (0.5 µm default),
   `emission_luminance` in nits. Never add renderer-specific material keys or change a unit/name
   to match a renderer (41 `map_*` texture keys, one for every OpenPBR input except the Boolean
   `geometry_thin_walled`, plus the packed `map_orm`; plus 4 separate vector keys `geometry_normal`,
@@ -88,7 +88,7 @@ Hyperion reference at `--spp 256` for parity comparisons — a low-spp reference
 **noise**, never scene truth. Presets: [Preset references](README.md#preset-references) and
 [Example scenes](README.md#example-scenes).
 
-## Build & test
+## Build and test
 
 ```powershell
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
