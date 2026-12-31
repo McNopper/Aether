@@ -8,13 +8,37 @@ Checks:
   * the node is the OpenPBR Surface 1.1.2 parameter table (names, kinds, numeric defaults, the
     socket class of the three lengths);
   * a parameter table built with the node (`build_node`) and exported again
-    (`material_parameters`) is the same table: values in OpenPBR's units, map keys, colour spaces;
-  * a length is the same physical length in a metre scene and in a centimetre scene;
-  * what is not exact is refused with a message that names the node - never approximated: a graph
-    that is not one of the exact shapes, an Image Texture node that transforms, projects, wraps,
-    filters or colour-corrects its image or reads a layer of a multilayer image, a Normal Map node
-    that names a UV layer, a data map in a colour space, a map of a length in a scene whose unit is
-    not that length's unit, a tangent;
+    (`material_parameters`) is the same table: values in OpenPBR's units, map keys, colour spaces,
+    and a map's sampling metadata (UV transform, wrap, filter);
+  * a length is the same physical length in a metre scene and in a centimeter scene;
+  * the texture transform in the engine's coordinates: for a grid of UV points, Blender's lookup
+    (mathutils - Blender's own Euler and matrix code - as the oracle: scale, rotation about the view
+    axis, translation) and Aether's formula on the V-flipped coordinate of the exported OBJ land on the
+    same texel within 1e-6; the negative control (the rotation left unconverted) differs; the
+    conversion is its own inverse; the fold of a Mapping node and the node's own texture mapping is the
+    two stages, and a rotation before a non-uniform scale is refused;
+  * how an Image Texture node samples its image is its map's sampling metadata (Aether README, Texture
+    metadata), read from the node and exported through the operator: the node's own texture mapping and
+    the Mapping nodes before it (constant, type Point, about the view axis; reroutes followed; a muted
+    node is the identity) folded into `uv_scale` / `uv_rotation` / `uv_translation`; `extension` as
+    `wrap_u` / `wrap_v`; `interpolation` Linear and Closest as `filter`; `projection` Box / Sphere /
+    Tube from `Texture Coordinate.Object` as `box` / `sphere` / `tube`; a UV Map node naming the UV
+    layer the OBJ carries as the `uv` projection; the library, the report (`metadata` and
+    `approximations` per texture) and the console (one line per approximation) agree, and the library
+    is the shared writer's file byte for byte; a node at its defaults writes no metadata key;
+  * what is exported although it is not exact is said so: interpolation Cubic and Smart as
+    `filter = linear`, and the three projections (Aether's definitions, not Cycles' - see the module
+    docstring of `openpbr_materials`), each as an `approximations` entry in the report and a console line;
+  * what is not exact is refused with a message that names the node and the setting - never
+    approximated: a graph that is not one of the exact shapes; a transform that is not a
+    scale-rotation-translation triple about the view axis (a rotation before a non-uniform scale, a
+    Mapping node of another type, a linked or missing input, a rotation about X or Y), a transform
+    together with a projection, the parts of a texture mapping Aether has no key for (vector type,
+    projection, axes, clamp), a `projection_blend`, a vector from another coordinate system (another
+    Texture Coordinate output, a Texture Coordinate bound to another object or reading the instancer's
+    parent, a node that computes a vector, a UV Map node naming a layer the export does not carry),
+    `color_mapping`, an image layer or pass, a Normal Map node that names a UV layer, a data map in a
+    colour space, a map of a length in a scene whose unit is not that length's unit, a tangent;
   * a Normal Map node in the DirectX convention exports: the image is written again with its green
     channel flipped (`g' = 1 - g`) into `<stem>_opengl.<ext>`, and the written file is decoded here
     with a zlib-based PNG reader and a small EXR reader (the standard library only) and compared
@@ -26,13 +50,19 @@ Checks:
   * what Aether cannot represent but the export carries anyway is reported, not dropped: the
     capability probe for factor sub-sockets (none in this build), Blender material settings
     (blended or clipped alpha, backface culling, displacement, thickness), a linked Volume /
-    Displacement / Thickness output, a material's `tags`;
-  * through the real operator: the library with a material's `description`, the report JSON
-    (statuses, maps, warnings, refusals, deterministic), reroutes between the node and the output,
-    only the slots faces use are inspected, nothing is written when the option is off, an
-    inexact graph on a used slot cancels the export before the scene and the library are written,
-    and a converted normal map is in the library, in the report (`conversion` per texture) and on
-    the console (one line per converted image).
+    Displacement / Thickness output;
+  * the OBJ carries the UV layer Blender renders with (the active render one), which Blender's OBJ
+    exporter alone does not write when another layer is the active one;
+  * through the real operator: the library with a material's `description` and `tags` (the shared
+    writer's file), the report JSON (statuses, maps, metadata, approximations, warnings, refusals,
+    deterministic), reroutes between the node and the output, only the slots faces use are inspected,
+    nothing is written when the option is off, an inexact graph on a used slot cancels the export
+    before the scene and the library are written, and a converted normal map is in the library, in
+    the report (`conversion` per texture) and on the console (one line per converted image).
+
+With the environment variable `AETHER_FAIL_BEFORE=1` a failed check is recorded and the script goes on
+(instead of stopping at the first failure) and exits 1 listing them: the fail-before run against the
+exporter before this change shows every new item failing with that exporter's own message.
 """
 from __future__ import annotations
 
@@ -41,6 +71,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import struct
 import sys
 import tempfile
@@ -51,6 +82,7 @@ from types import SimpleNamespace
 
 import bpy
 import numpy as np
+from mathutils import Euler, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_to_aether import openpbr_materials as adapter
@@ -59,13 +91,40 @@ from scene_to_aether.format import ConversionError
 
 CHECKS = 0
 REFUSED_GRAPHS = 0
+# The fail-before mode: a failed check is recorded and the script goes on; it exits 1 listing them.
+FAIL_BEFORE = os.environ.get("AETHER_FAIL_BEFORE") == "1"
+FAILURES: list[str] = []
+CURRENT = [""]
+
+
+class section:
+    """Names the checks made inside it; in the fail-before mode an exception inside is recorded instead of
+    stopping the script, so every item gets its own line."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __enter__(self):
+        CURRENT[0] = self.name
+        return self
+
+    def __exit__(self, kind, value, _traceback):
+        if kind is not None and FAIL_BEFORE and kind is not SystemExit:
+            FAILURES.append(f"[{self.name}] {kind.__name__}: {value}")
+            print(f"FAIL [{self.name}]: {kind.__name__}: {value}")
+            return True
+        return False
 
 
 def check(condition: object, message: str) -> None:
     global CHECKS
     CHECKS += 1
     if not condition:
-        raise AssertionError(message)
+        if FAIL_BEFORE:
+            FAILURES.append(f"[{CURRENT[0]}] {message}")
+            print(f"FAIL [{CURRENT[0]}]: {message}")
+            return
+        raise AssertionError(f"[{CURRENT[0]}] {message}")
 
 
 # ---- the node is the specification's table -----------------------------------------------
@@ -191,6 +250,263 @@ def build_material(name: str, params: dict, base_dir: Path, scale_length: float 
 def surface_socket(material_name: str, identifier: str):
     node = next(node for node in bpy.data.materials[material_name].node_tree.nodes if node.bl_idname == adapter.SURFACE_NODE)
     return node.inputs[identifier].default_value
+
+
+"""E2: the sampling-metadata case table of the OpenPBR material test (module level; read by the node-level checks
+and by the operator-level table alike)."""
+
+
+def image_material(name: str, image_path: Path):
+    """A material whose surface is the OpenPBR node and whose Base Color takes an image in Non-Color:
+    (material, surface node, image node)."""
+    material, output = new_material(name)
+    surface = material.node_tree.nodes.new(adapter.SURFACE_NODE)
+    material.node_tree.links.new(surface.outputs["BSDF"], output.inputs["Surface"])
+    image = material.node_tree.nodes.new("ShaderNodeTexImage")
+    image.image = bpy.data.images.load(str(image_path), check_existing=True)
+    image.image.colorspace_settings.name = "Non-Color"
+    material.node_tree.links.new(image.outputs["Color"], surface.inputs["Base Color"])
+    return material, surface, image
+
+
+def coordinates(material, output="UV"):
+    """A Texture Coordinate node and its `output` socket."""
+    node = material.node_tree.nodes.new("ShaderNodeTexCoord")
+    return node, node.outputs[output]
+
+
+def chain_mapping(material, image, location=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0), output="UV", mute=False):
+    """A Mapping node (type Point) with constant inputs between whatever feeds the image node's Vector - the UV output
+    of a Texture Coordinate node when nothing does - and the image node. Called twice, the second node follows the first."""
+    node = material.node_tree.nodes.new("ShaderNodeMapping")
+    node.vector_type = "POINT"
+    node.inputs["Location"].default_value = location
+    node.inputs["Rotation"].default_value = rotation
+    node.inputs["Scale"].default_value = scale
+    node.mute = mute
+    fed = image.inputs["Vector"].links
+    if fed:
+        material.node_tree.links.new(fed[0].from_socket, node.inputs["Vector"])
+    else:
+        material.node_tree.links.new(coordinates(material, output)[1], node.inputs["Vector"])
+    material.node_tree.links.new(node.outputs["Vector"], image.inputs["Vector"])
+    return node
+
+
+def link_value(material, mapping, name):
+    """Drive a Mapping node's `name` input from a Value node."""
+    value = material.node_tree.nodes.new("ShaderNodeValue")
+    value.outputs[0].default_value = 2.0
+    material.node_tree.links.new(value.outputs[0], mapping.inputs[name])
+    return mapping
+
+
+def reroute(material, mapping):
+    """Put two reroute nodes between a Mapping node and the image node it feeds."""
+    image = mapping.outputs["Vector"].links[0].to_node
+    material.node_tree.links.remove(mapping.outputs["Vector"].links[0])
+    first = material.node_tree.nodes.new("NodeReroute")
+    second = material.node_tree.nodes.new("NodeReroute")
+    material.node_tree.links.new(mapping.outputs["Vector"], first.inputs[0])
+    material.node_tree.links.new(first.outputs[0], second.inputs[0])
+    material.node_tree.links.new(second.outputs[0], image.inputs["Vector"])
+    return mapping
+
+
+def set_own(image, translation=None, rotation=None, scale=None):
+    """The image node's own texture mapping."""
+    if translation is not None:
+        image.texture_mapping.translation = translation
+    if rotation is not None:
+        image.texture_mapping.rotation = rotation
+    if scale is not None:
+        image.texture_mapping.scale = scale
+
+
+# What Blender holds in a float32 socket for these settings.
+R30 = float(np.float32(math.radians(30.0)))
+R45 = float(np.float32(math.radians(45.0)))
+F01, F02, FM02, F03 = float(np.float32(0.1)), float(np.float32(0.2)), float(np.float32(-0.2)), float(np.float32(0.3))
+
+
+def engine_keys(scale, rotation_rad, translation):
+    """The `<map>_*` keys of a Blender-space transform, from the conversion written out again: with the OBJ's V flip the
+    same texel is q' = (q.x, 1 - q.y), which conjugates the transform: scale (sx, sy), rotation -t, translation
+    (tx - sy * sin t, 1 - ty - sy * cos t)."""
+    cos, sin = math.cos(rotation_rad), math.sin(rotation_rad)
+    sx, sy = scale
+    keys = {}
+    if (sx, sy) != (1.0, 1.0):
+        keys["uv_scale"] = [sx, sy]
+    if rotation_rad != 0.0:
+        keys["uv_rotation"] = -math.degrees(rotation_rad)
+    moved = (translation[0] - sy * sin, 1.0 - translation[1] - sy * cos)
+    if moved != (0.0, 0.0):
+        keys["uv_translation"] = [moved[0], moved[1]]
+    return keys
+
+
+def fold_keys(first, second):
+    """The keys of two stages (a Mapping node, then the node's own mapping) folded, from the stage arithmetic written out
+    here: the uniform-after-rotation and the non-uniform-after-no-rotation families."""
+    (sx1, sy1), t1, (tx1, ty1) = first
+    (sx2, sy2), t2, (tx2, ty2) = second
+    if sx2 == sy2:
+        return engine_keys((sx2 * sx1, sx2 * sy1), t1 + t2, (tx2 + math.cos(t2) * sx2 * tx1 - math.sin(t2) * sy2 * ty1, ty2 + math.sin(t2) * sx2 * tx1 + math.cos(t2) * sy2 * ty1))
+    assert t1 == 0.0, "the two-stage fold is a triple only in the two families"
+    return engine_keys((sx2 * sx1, sy2 * sy1), t2, (tx2 + math.cos(t2) * sx2 * tx1 - math.sin(t2) * sy2 * ty1, ty2 + math.sin(t2) * sx2 * tx1 + math.cos(t2) * sy2 * ty1))
+
+
+OWN_UNIFORM = ((2.0, 2.0), R45, (F03, F01))  # the node's own mapping: a uniform scale folds after a rotation
+OWN_NON_UNIFORM = ((2.0, 5.0), R30, (F03, F01))  # a non-uniform scale folds only after no rotation
+
+# label -> (setup(material, image), the metadata keys the export must write, the approximations it must report,
+# the fragments of its refusal - None for an exported case).
+CASES: dict[str, tuple] = {}
+
+
+def register(label: str, keys, approximations: int, fragments, setup) -> None:
+    CASES[label] = (setup, keys, approximations, fragments)
+
+
+register("texture_mapping only", {"uv_translation": [F01, -F02]}, 0, None,
+         lambda m, i: set_own(i, translation=(F01, F02, 0.0)))
+register("texture_mapping rotation", engine_keys((1.0, 1.0), R30, (0.0, 0.0)), 0, None,
+         lambda m, i: set_own(i, rotation=(0.0, 0.0, R30)))
+register("texture_mapping scale and rotation", engine_keys((2.0, 3.0), R30, (0.0, 0.0)), 0, None,
+         lambda m, i: set_own(i, rotation=(0.0, 0.0, R30), scale=(2.0, 3.0, 1.0)))
+register("texture_mapping z components", {}, 0, None,  # a flat lookup reads x and y alone
+         lambda m, i: set_own(i, translation=(0.0, 0.0, 5.0), scale=(1.0, 1.0, 7.0)))
+register("a Mapping node only", {"uv_translation": [F01, -F02]}, 0, None,
+         lambda m, i: chain_mapping(m, i, location=(F01, F02, 0.0)))
+register("a Mapping node rotating", engine_keys((2.0, 3.0), R30, (0.0, 0.0)), 0, None,
+         lambda m, i: chain_mapping(m, i, rotation=(0.0, 0.0, R30), scale=(2.0, 3.0, 1.0)))
+register("a Mapping node and the node's own mapping, foldable (uniform after a rotation)",
+         fold_keys(((2.0, 3.0), R30, (F01, FM02)), OWN_UNIFORM), 0, None,
+         lambda m, i: (chain_mapping(m, i, rotation=(0.0, 0.0, R30), scale=(2.0, 3.0, 1.0), location=(F01, FM02, 0.0)),
+                       set_own(i, rotation=(0.0, 0.0, R45), scale=(2.0, 2.0, 1.0), translation=(F03, F01, 0.0))))
+register("a Mapping node and the node's own mapping, foldable (non-uniform after no rotation)",
+         fold_keys(((2.0, 3.0), 0.0, (F01, FM02)), OWN_NON_UNIFORM), 0, None,
+         lambda m, i: (chain_mapping(m, i, scale=(2.0, 3.0, 1.0), location=(F01, FM02, 0.0)),
+                       set_own(i, rotation=(0.0, 0.0, R30), scale=(2.0, 5.0, 1.0), translation=(F03, F01, 0.0))))
+register("two Mapping nodes", engine_keys((6.0, 2.0), 0.0, (3.0 * F01, F02)), 0, None,
+         lambda m, i: (chain_mapping(m, i, scale=(2.0, 2.0, 1.0), location=(F01, 0.0, 0.0)), chain_mapping(m, i, scale=(3.0, 1.0, 1.0), location=(0.0, F02, 0.0))))
+register("a muted Mapping node is the identity", {}, 0, None,
+         lambda m, i: chain_mapping(m, i, rotation=(0.0, 0.0, R30), mute=True))
+register("a Mapping node through reroutes", {"uv_scale": [2.0, 1.0]}, 0, None,
+         lambda m, i: reroute(m, chain_mapping(m, i, scale=(2.0, 1.0, 1.0))))
+register("a Mapping node and the node's own mapping, not foldable", None, 0, ("30", "non-uniform scale", "scale-rotation-translation"),
+         lambda m, i: (chain_mapping(m, i, rotation=(0.0, 0.0, R30), scale=(2.0, 3.0, 1.0)), set_own(i, scale=(2.0, 5.0, 1.0))))
+register("a second Mapping node scaling non-uniformly after a rotation", None, 0, ("30", "non-uniform scale"),
+         lambda m, i: (chain_mapping(m, i, rotation=(0.0, 0.0, R30)), chain_mapping(m, i, scale=(2.0, 5.0, 1.0))))
+
+
+def _no_vector_second_mapping(material, image):
+    first = chain_mapping(material, image, rotation=(0.0, 0.0, R30))
+    chain_mapping(material, image)
+    material.node_tree.links.remove(first.inputs["Vector"].links[0])
+
+
+register("a Mapping node fed by a Mapping node with no vector", None, 0, ("nothing feeds the Vector input", "'Mapping'", "(0, 0, 0)"),
+         _no_vector_second_mapping)
+for kind in ("TEXTURE", "VECTOR", "NORMAL"):
+    register(f"a Mapping node of type {kind.capitalize()}", None, 0, ("'Mapping'", f"type '{kind}'", "type Point"),
+             lambda m, i, kind=kind: setattr(chain_mapping(m, i, scale=(2.0, 1.0, 1.0)), "vector_type", kind))
+for axis, rotation in (("X", (R30, 0.0, 0.0)), ("Y", (0.0, R30, 0.0))):
+    register(f"a Mapping node rotating about {axis}", None, 0, ("'Mapping'", "view axis"),
+             lambda m, i, rotation=rotation: chain_mapping(m, i, rotation=rotation))
+for name in ("Rotation", "Scale", "Location"):
+    register(f"a Mapping node with a linked {name}", None, 0, ("'Mapping'", name, "node graph", "not constant"),
+             lambda m, i, name=name: link_value(m, chain_mapping(m, i), name))
+for label, setting, value, fragment in (
+    ("a texture mapping of type Texture", "vector_type", "TEXTURE", "texture_mapping.vector_type = 'TEXTURE'"),
+    ("a texture mapping projected as a cube", "mapping", "CUBE", "texture_mapping.mapping = 'CUBE'"),
+    ("a texture mapping remapping its axes", "mapping_x", "Y", "texture_mapping.mapping = ('Y', 'Y', 'Z')"),
+):
+    register(label, None, 0, ("Image Texture", fragment),
+             lambda m, i, setting=setting, value=value: setattr(i.texture_mapping, setting, value))
+register("a texture mapping with a clamp", None, 0, ("Image Texture", "texture_mapping.use_min/use_max = (True, False)"),
+         lambda m, i: setattr(i.texture_mapping, "use_min", True))
+register("a texture mapping rotating about X", None, 0, ("Image Texture", "view axis"),
+         lambda m, i: set_own(i, rotation=(R30, 0.0, 0.0)))
+register("a texture mapping with a non-finite translation", None, 0, ("Image Texture", "non-finite"),
+         lambda m, i: set_own(i, translation=(float("nan"), 0.0, 0.0)))
+
+for extension, token in (("REPEAT", None), ("EXTEND", "clamp"), ("CLIP", "border"), ("MIRROR", "mirror")):
+    register(f"extension {extension}", {} if token is None else {"wrap_u": token, "wrap_v": token}, 0, None,
+             lambda m, i, extension=extension: setattr(i, "extension", extension))
+for interpolation, keys, approximated in (("Linear", {}, 0), ("Closest", {"filter": "nearest"}, 0), ("Cubic", {"filter": "linear"}, 1), ("Smart", {"filter": "linear"}, 1)):
+    register(f"interpolation {interpolation}", keys, approximated, None,
+             lambda m, i, interpolation=interpolation: setattr(i, "interpolation", interpolation))
+
+for projection, token in (("BOX", "box"), ("SPHERE", "sphere"), ("TUBE", "tube")):
+    register(f"projection {projection}", {"projection": token}, 1, None,
+             lambda m, i, projection=projection: (setattr(i, "projection", projection), chain_mapping(m, i, output="Object")))
+    register(f"projection {projection} fed by UV", None, 0, ("'UV'", "Object output", f"{projection.lower()} projection"),
+             lambda m, i, projection=projection: (setattr(i, "projection", projection), chain_mapping(m, i, output="UV")))
+    register(f"projection {projection} with a Mapping node", None, 0, ("Image Texture", "before it projects", "Flat projection"),
+             lambda m, i, projection=projection: (setattr(i, "projection", projection), chain_mapping(m, i, scale=(2.0, 1.0, 1.0), output="Object")))
+    register(f"projection {projection} with the node's own transform", None, 0, ("Image Texture", "texture mapping", "Flat projection"),
+             lambda m, i, projection=projection: (setattr(i, "projection", projection), chain_mapping(m, i, output="Object"), set_own(i, translation=(F01, 0.0, 0.0))))
+register("a box projection with a blend", None, 0, ("Image Texture", "projection_blend = 0.25"),
+         lambda m, i: (setattr(i, "projection", "BOX"), chain_mapping(m, i, output="Object"), setattr(i, "projection_blend", 0.25)))
+register("a projection without a vector", None, 0, ("Image Texture", "projection = 'BOX'", "nothing feeds", "Object output"),
+         lambda m, i: setattr(i, "projection", "BOX"))
+for output in ("Generated", "Normal", "Camera", "Window", "Reflection"):
+    register(f"the {output} output", None, 0, (f"'{output}'", "another coordinate system", "no projection for"),
+             lambda m, i, output=output: m.node_tree.links.new(coordinates(m, output)[1], i.inputs["Vector"]))
+register("the Object output on a flat projection", None, 0, ("Image Texture", "'Object'", "flat projection reads its UV output"),
+         lambda m, i: m.node_tree.links.new(coordinates(m, "Object")[1], i.inputs["Vector"]))
+register("a Texture Coordinate node bound to another object", None, 0, ("Texture Coordinate", "'Ref'", "object space of the instance itself"),
+         lambda m, i: (setattr(i, "projection", "BOX"), setattr(coordinates(m, "Object")[0], "object", bpy.data.objects.new("Ref", None)),
+                       m.node_tree.links.new(next(n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeTexCoord").outputs["Object"], i.inputs["Vector"])))
+register("a Texture Coordinate node reading the instancer's parent", None, 0, ("Texture Coordinate", "from_instancer"),
+         lambda m, i: (setattr(i, "projection", "BOX"), setattr(coordinates(m, "Object")[0], "from_instancer", True),
+                       m.node_tree.links.new(next(n for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeTexCoord").outputs["Object"], i.inputs["Vector"])))
+
+
+def _uv_map_instancer(material, image):
+    uv = material.node_tree.nodes.new("ShaderNodeUVMap")
+    uv.from_instancer = True
+    material.node_tree.links.new(uv.outputs["UV"], image.inputs["Vector"])
+
+
+def _combine_xyz(material, image):
+    material.node_tree.links.new(material.node_tree.nodes.new("ShaderNodeCombineXYZ").outputs["Vector"], image.inputs["Vector"])
+
+
+register("a UV Map node reading the instancer's parent", None, 0, ("UV Map", "from_instancer"), _uv_map_instancer)
+register("a Combine XYZ node", None, 0, ("ShaderNodeCombineXYZ", "no projection for a vector a node computes"), _combine_xyz)
+
+def metadata_of(table, map_key="map_base_color"):
+    """The sampling metadata of `map_key` in a table: key without the map -> value."""
+    return {key[len(map_key) + 1:]: value for key, value in table.items() if key.startswith(f"{map_key}_") and key != f"{map_key}_colorspace"}
+
+
+def close(got, want, tolerance=1.0e-9):
+    if isinstance(want, str):
+        return got == want
+    if isinstance(want, (list, tuple)):
+        return isinstance(got, list) and len(got) == len(want) and all(math.isclose(float(a), float(b), rel_tol=tolerance, abs_tol=tolerance) for a, b in zip(got, want))
+    return math.isclose(float(got), float(want), rel_tol=tolerance, abs_tol=tolerance)
+
+
+def same_metadata(got, want, label):
+    check(set(got) == set(want), f"{label}: keys {sorted(got)}, expected {sorted(want)}")
+    for key, value in want.items():
+        check(close(got.get(key), value), f"{label}: {key} = {got.get(key)!r}, expected {value!r}")
+
+
+EXPORTED_CASES = [label for label, (setup, keys, approximations, fragments) in CASES.items() if fragments is None]
+REFUSED_CASES = [label for label, (setup, keys, approximations, fragments) in CASES.items() if fragments is not None]
+
+
+
+def broken_material(name: str, base_dir: Path):
+    """A material whose graph is refused by the export: its Image Texture node colour-corrects the image."""
+    material = build_material(name, {"map_base_color": "albedo.png"}, base_dir)
+    next(node for node in material.node_tree.nodes if node.bl_idname == "ShaderNodeTexImage").color_mapping.brightness = 1.5
+    return material
 
 
 def refused(message: str, *fragments: str) -> None:
@@ -505,14 +821,6 @@ with tempfile.TemporaryDirectory() as temp_dir:
         f"a default material has nothing to warn about: {record.warnings}")
     print(f"round trip: {len(exported)} keys are the table they were built from")
 
-    # The default build flips V for a mesh imported from an Aether OBJ; on the way back that graph
-    # is refused on purpose, because it selects other texture coordinates.
-    try:
-        adapter.material_parameters(build_material("Flipped", params, images, flip_v=True), scene)
-        raise AssertionError("a V-flipped graph was exported, although it selects other coordinates")
-    except ConversionError as error:
-        refused(str(error), "ShaderNodeMapping")
-
     # ---- one physical length in a metre scene and in a centimetre scene ---------------------
     scene.unit_settings.scale_length = 1.0
     metre = adapter.material_parameters(build_material("Metre", {"transmission_depth": 2.0, "thin_film_thickness": 0.35, "subsurface_radius": 1.5}, images), scene)
@@ -531,11 +839,7 @@ with tempfile.TemporaryDirectory() as temp_dir:
 
     # ---- what is not exact is refused, naming the node ---------------------------------------
     def graph(name: str, colorspace: str = "Non-Color"):
-        material, output = new_material(name)
-        surface = material.node_tree.nodes.new(adapter.SURFACE_NODE)
-        material.node_tree.links.new(surface.outputs["BSDF"], output.inputs["Surface"])
-        image = material.node_tree.nodes.new("ShaderNodeTexImage")
-        image.image = bpy.data.images.load(str(images / "orm.png"), check_existing=True)
+        material, surface, image = image_material(name, images / "orm.png")
         image.image.colorspace_settings.name = colorspace
         return material, surface, image
 
@@ -561,7 +865,8 @@ with tempfile.TemporaryDirectory() as temp_dir:
     mapping = material.node_tree.nodes.new("ShaderNodeMapping")
     material.node_tree.links.new(mapping.outputs["Vector"], image.inputs["Vector"])
     material.node_tree.links.new(image.outputs["Color"], surface.inputs["Base Color"])
-    refuses(material, "Mapping", "texture coordinates", label="a Mapping node")
+    with section("a Mapping node with nothing at its Vector input is refused, naming the node"):
+        refuses(material, "Mapping", "nothing feeds the Vector input", label="a Mapping node")
 
     material, surface, image = graph("ColourIntoFloat")
     material.node_tree.links.new(image.outputs["Color"], surface.inputs["Specular Roughness"])
@@ -609,49 +914,225 @@ with tempfile.TemporaryDirectory() as temp_dir:
     uv.uv_map = "second"
     material.node_tree.links.new(uv.outputs["UV"], image.inputs["Vector"])
     material.node_tree.links.new(image.outputs["Color"], surface.inputs["Base Color"])
-    refuses(material, "ShaderNodeUVMap", "texture coordinates", label="a second UV layer")
+    with section("a UV Map node naming a layer the export does not carry is refused, naming the layer"):
+        refuses(material, "UV Map node", f"'{uv.name}'", "'second'", "active render UV layer", label="a second UV layer")
 
     material, surface, image = graph("ConstantNode")
     rgb = material.node_tree.nodes.new("ShaderNodeRGB")
     material.node_tree.links.new(rgb.outputs["Color"], surface.inputs["Base Color"])
     refuses(material, "base_color", "ShaderNodeRGB", "no OpenPBR equivalent", label="a constant node")
 
-    # An Image Texture node that is not at its defaults: each setting that changes what Blender
-    # samples is refused by name, because Aether samples every map one way and has no key for it.
-    TEXTURE_SETTINGS = [
-        ("texture_mapping.translation", lambda n: setattr(n.texture_mapping, "translation", (0.1, 0.2, 0.0))),
-        ("texture_mapping.rotation", lambda n: setattr(n.texture_mapping, "rotation", (0.0, 0.0, 0.5))),
-        ("texture_mapping.scale", lambda n: setattr(n.texture_mapping, "scale", (2.0, 3.0, 1.0))),
-        ("texture_mapping.vector_type", lambda n: setattr(n.texture_mapping, "vector_type", "TEXTURE")),
-        ("texture_mapping.mapping", lambda n: setattr(n.texture_mapping, "mapping", "CUBE")),
-        ("texture_mapping.mapping", lambda n: setattr(n.texture_mapping, "mapping_x", "Y")),
-        ("texture_mapping.use_min/use_max", lambda n: setattr(n.texture_mapping, "use_min", True)),
-        ("projection", lambda n: setattr(n, "projection", "BOX")),
-        ("extension", lambda n: setattr(n, "extension", "CLIP")),
-        ("interpolation", lambda n: setattr(n, "interpolation", "Closest")),
-        ("color_mapping.brightness/contrast/saturation", lambda n: setattr(n.color_mapping, "brightness", 1.5)),
-        ("color_mapping.blend_type", lambda n: setattr(n.color_mapping, "blend_type", "MULTIPLY")),
-        ("color_mapping.blend_factor", lambda n: setattr(n.color_mapping, "blend_factor", 0.5)),
-        ("color_mapping.use_color_ramp", lambda n: setattr(n.color_mapping, "use_color_ramp", True)),
-        ("image_user.layer_name", lambda n: setattr(n.image_user, "layer_name", "ViewLayer")),
-        ("image_user.pass_name", lambda n: setattr(n.image_user, "pass_name", "Combined")),
+    # ---- the V flip: Blender's transform and Aether's on the flipped coordinate land on the same texel -----------
+    # Aether looks a map up as p' = translation + Rot(rotation) * (scale * p), Rot(t) = [[cos t, -sin t], [sin t, cos t]]
+    # (Aether README, Texture metadata), on the texture coordinates of the OBJ, whose V the exporter flips. The oracle for
+    # Blender's side is mathutils - Blender's own Euler and matrix code: the Mapping node applies the scale, then the
+    # rotation about the view axis, then the translation (Cycles svm_mapping, EEVEE mapping_point).
+    def aether_lookup(scale, rotation_deg, translation, u, v):
+        """The Aether formula, written out from the README, on an Aether coordinate (u, v)."""
+        theta = math.radians(rotation_deg)
+        cos, sin = math.cos(theta), math.sin(theta)
+        su, sv = scale[0] * u, scale[1] * v
+        return translation[0] + cos * su - sin * sv, translation[1] + sin * su + cos * sv
+
+    def blender_lookup(scale, rotation_rad, translation, u, v):
+        """Blender's side through mathutils: scale, Euler XYZ rotation (the Z component alone), translation."""
+        rotated = Euler((0.0, 0.0, rotation_rad), "XYZ").to_matrix() @ Vector((scale[0] * u, scale[1] * v, 0.0))
+        return translation[0] + rotated.x, translation[1] + rotated.y
+
+    def plain_lookup(scale, rotation_rad, translation, u, v):
+        """The same in plain doubles (mathutils is float32): the control that keeps the tolerance honest."""
+        cos, sin = math.cos(rotation_rad), math.sin(rotation_rad)
+        su, sv = scale[0] * u, scale[1] * v
+        return translation[0] + cos * su - sin * sv, translation[1] + sin * su + cos * sv
+
+    GRID = [(u, v) for u in (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0, 1.375, -0.2) for v in (0.0, 0.05, 0.2, 0.5, 0.8, 0.95, 1.0, 1.25, -0.5)]
+    W, H = 64, 48  # the texel grid the two lookups have to agree on
+    TRIPLES = [  # scale, rotation in degrees, translation - a transform as Blender holds it
+        ((1.0, 1.0), 0.0, (0.0, 0.0)), ((1.0, 1.0), 0.0, (0.1, 0.2)), ((2.0, 0.5), 0.0, (0.0, 0.0)),
+        ((1.0, 1.0), 90.0, (0.0, 0.0)), ((1.0, 1.0), -37.5, (0.0, 0.0)), ((1.0, 1.0), 30.0, (0.3, -0.2)),
+        ((2.0, 3.0), 45.0, (0.1, 0.25)), ((-1.5, 2.0), 200.0, (-0.3, 0.4)), ((2.0, 3.0), 0.0, (0.0, 0.0)), ((0.0, 1.0), 0.0, (0.0, 0.0)),
     ]
-    for index, (setting, apply) in enumerate(TEXTURE_SETTINGS):
-        material, surface, image = graph(f"TextureSetting{index}")
-        material.node_tree.links.new(image.outputs["Color"], surface.inputs["Base Color"])
-        apply(image)
-        check(setting.split("=")[0] in " ".join(adapter._nondefault_texture_settings(image)),
-              f"{setting}: the exporter does not see the setting it was given: {adapter._nondefault_texture_settings(image)}")
-        refuses(material, "Image Texture", image.image.name, setting, "Aether samples every map", "no key", label=f"an Image Texture node with {setting}")
-    # Defaults pass, and so do the image user's frame settings: they select a frame of a sequence or
-    # a movie (refused as sources) and leave a still image alone.
-    material, surface, image = graph("TextureDefaults")
-    material.node_tree.links.new(image.outputs["Color"], surface.inputs["Base Color"])
-    check(adapter._nondefault_texture_settings(image) == [], f"a new Image Texture node is not at the defaults: {adapter._nondefault_texture_settings(image)}")
-    for name, value in (("frame_current", 7), ("frame_offset", 2), ("use_cyclic", True), ("use_auto_refresh", True)):
-        setattr(image.image_user, name, value)
-    check(adapter._nondefault_texture_settings(image) == [], f"the frame settings of a still image are refused: {adapter._nondefault_texture_settings(image)}")
-    check(adapter.material_parameters(material, scene)["map_base_color_colorspace"] == "data", "a node at its defaults is not exported")
+    with section("the V flip: Blender's transform and Aether's on the flipped coordinate land on the same texel"):
+        worst, texels = 0.0, 0
+        for scale, degrees, translation in TRIPLES:
+            aether = adapter.engine_space_transform(adapter.UvTransform(scale, math.radians(degrees), translation))
+            for u, v in GRID:
+                q_b = blender_lookup(scale, math.radians(degrees), translation, u, v)  # Blender: v up, the first image row at v = 1
+                q_a = aether_lookup(aether.scale, math.degrees(aether.rotation), aether.translation, u, 1.0 - v)  # the OBJ's flipped v
+                worst = max(worst, abs(q_a[0] - q_b[0]), abs(q_a[1] - (1.0 - q_b[1])))
+                # The same texel: Blender reads the row (1 - v) * H from the top, Aether the row v * H.
+                texel_b = (math.floor(q_b[0] * W) % W, math.floor((1.0 - q_b[1]) * H) % H)
+                texel_a = (math.floor(q_a[0] * W) % W, math.floor(q_a[1] * H) % H)
+                edge = min(abs(q_b[0] * W - round(q_b[0] * W)), abs(q_b[1] * H - round(q_b[1] * H)))  # the oracle is float32: within 1e-3 of an edge the texel is ambiguous
+                if edge > 1.0e-3:
+                    texels += 1
+                    check(texel_a == texel_b, f"{scale} {degrees} {translation} at {(u, v)}: Blender's texel {texel_b}, Aether's {texel_a}")
+        check(worst <= 1.0e-6, f"the converted transform and Blender's differ by {worst:.3e} on the flipped coordinate (tolerance 1e-6)")
+        # mathutils' convention is the oracle: a plain double formula agrees with it to float32, and the negative
+        # control - the rotation left unconverted - is seen to differ.
+        check(max(abs(a - b) for p in GRID for a, b in zip(blender_lookup((2.0, 3.0), math.radians(45.0), (0.1, 0.25), *p), plain_lookup((2.0, 3.0), math.radians(45.0), (0.1, 0.25), *p))) < 1.0e-5,
+              "mathutils' Euler XYZ rotation about Z and the written formula disagree")
+        q_b = blender_lookup((1.0, 1.0), math.radians(90.0), (0.0, 0.0), 0.25, 0.0)
+        converted = adapter.engine_space_transform(adapter.UvTransform((1.0, 1.0), math.radians(90.0), (0.0, 0.0)))
+        q_converted = aether_lookup(converted.scale, math.degrees(converted.rotation), converted.translation, 0.25, 1.0)
+        q_unconverted = aether_lookup((1.0, 1.0), 90.0, (0.0, 0.0), 0.25, 1.0)
+        check(abs(q_unconverted[1] - (1.0 - q_b[1])) > 0.1 and abs(q_converted[1] - (1.0 - q_b[1])) <= 1.0e-6 and abs(q_converted[0] - q_b[0]) <= 1.0e-6,
+              f"the negative control does not discriminate: unconverted {q_unconverted}, converted {q_converted}, Blender {q_b}")
+        # The conversion is its own inverse, and without the OBJ flip the engine's coordinates are Blender's.
+        for scale, degrees, translation in TRIPLES:
+            blender = adapter.UvTransform(scale, math.radians(degrees), translation)
+            back = adapter.engine_space_transform(adapter.engine_space_transform(blender))
+            check(all(math.isclose(a, b, rel_tol=0.0, abs_tol=1.0e-12) for a, b in zip((*back.scale, back.rotation, *back.translation), (*blender.scale, blender.rotation, *blender.translation))),
+                  f"converting {blender} twice gives {back}")
+            check(adapter.engine_space_transform(blender, flip_v=False) == blender, "without the V flip the transform must be unchanged")
+        print(f"V flip: {len(TRIPLES)} transforms on {len(GRID)} points land on the same texel in Blender's and Aether's coordinates ({texels} unambiguous); mathutils is the oracle")
+
+    with section("the fold of a Mapping node and the node's own texture mapping"):
+        identity = adapter.UvTransform((1.0, 1.0), 0.0, (0.0, 0.0))
+        check(identity.is_identity() and not adapter.UvTransform((2.0, 1.0), 0.0, (0.0, 0.0)).is_identity(), "the identity transform is not recognised")
+        first = adapter.UvTransform((2.0, 3.0), math.radians(30.0), (0.1, -0.2))  # a Mapping node
+        unrotated = adapter.UvTransform((2.0, 3.0), 0.0, (0.1, -0.2))
+        for first_stage, second in (  # the node's own texture mapping: the two families that fold
+            (first, adapter.UvTransform((2.0, 2.0), math.radians(45.0), (0.3, 0.1))),  # a uniform scale after a rotation
+            (unrotated, adapter.UvTransform((2.0, 5.0), 0.0, (0.3, 0.1))),  # a non-uniform scale after no rotation
+            (unrotated, adapter.UvTransform((2.0, 2.0), 0.0, (0.3, 0.1))),
+        ):
+            folded = adapter.compose_transforms(first_stage, second, "the fold")
+            for u, v in GRID:
+                staged = blender_lookup(second.scale, second.rotation, second.translation, *blender_lookup(first_stage.scale, first_stage.rotation, first_stage.translation, u, v))
+                direct = plain_lookup(folded.scale, folded.rotation, folded.translation, u, v)
+                check(abs(staged[0] - direct[0]) <= 2.0e-6 and abs(staged[1] - direct[1]) <= 2.0e-6, f"the fold of {first_stage} and {second}: the two stages give {staged}, the folded transform {direct} at {(u, v)}")
+        try:
+            adapter.compose_transforms(adapter.UvTransform((1.0, 1.0), math.radians(30.0), (0.0, 0.0)), adapter.UvTransform((2.0, 3.0), 0.0, (0.0, 0.0)), "the Mapping node 'M'")
+            raise AssertionError("a rotation followed by a non-uniform scale was folded")
+        except ConversionError as error:
+            refused(str(error), "the Mapping node 'M'", "30", "non-uniform scale", "not a scale-rotation-translation triple")
+        check(adapter.compose_transforms(identity, first, "x") == first and adapter.compose_transforms(first, identity, "x") == first, "the identity does not fold neutrally")
+        print("fold: a Mapping node and the node's own texture mapping compose as the two stages do; a rotation before a non-uniform scale is refused")
+
+    # ---- how an Image Texture node samples its image: every case of the table, read from the node -------------------
+    def sampled(material, **options):
+        """The table of `material` through the adapter (raises the refusal) and its export record."""
+        record = adapter.export_material(material, scene, **options)
+        if record.status == adapter.EXPORTED:
+            return record.params, record
+        raise ConversionError(record.refused[0])
+
+
+    PROJECTION_TOKENS = {"BOX": "box", "SPHERE": "sphere", "TUBE": "tube"}
+    for label in EXPORTED_CASES:
+        with section(f"exported through a node: {label}"):
+            setup, keys, approximations, _fragments = CASES[label]
+            material, _surface, image = image_material(f"Exported: {label}", images / "orm.png")
+            setup(material, image)
+            table, record = sampled(material)
+            same_metadata(metadata_of(table), keys, label)
+            openpbr.validate_parameters(table, label)
+            texture = next(t for t in record.textures if t.map == "map_base_color")
+            check(texture.metadata == metadata_of(table) and len(texture.approximations) == approximations and len(record.approximations) == approximations,
+                  f"{label}: the record of the map: {texture.metadata} {texture.approximations}, the material's {record.approximations}")
+            check(texture.approximations == [text.split("approximation: ", 1)[1] for text in record.approximations] if approximations else texture.approximations == [],
+                  f"{label}: the map's approximations are not the console lines': {texture.approximations} {record.approximations}")
+            for text in record.approximations:
+                refused(text, f"material 'Exported: {label}'", "map_base_color", "approximation: the Image Texture node", "'Image Texture'", "'orm.png'")
+            if label.startswith("projection ") and label.count(" ") == 2:
+                projection = label.split()[1]
+                refused(record.approximations[0], f"projects with '{projection}'", f"projection = '{PROJECTION_TOKENS[projection]}'", "an approximation")
+                refused(record.approximations[0], *(( "|n|", "projection_blend = 0") if projection == "BOX" else ("(0.5, 0.5, 0.5)", "quarter turn")))
+            if label.startswith("interpolation ") and approximations:
+                refused(record.approximations[0], f"interpolates with '{label.split()[1]}'", "filter = 'linear'", "no cubic filter")
+    for label in REFUSED_CASES:
+        with section(f"refused through a node: {label}"):
+            setup, _keys, _approximations, fragments = CASES[label]
+            material, _surface, image = image_material(f"Refused: {label}", images / "orm.png")
+            setup(material, image)
+            refuses(material, *fragments, label=label)
+    print(f"sampling through a node: {len(EXPORTED_CASES)} settings exported with their keys ({sum(1 for label in EXPORTED_CASES if CASES[label][2])} reported as approximations), {len(REFUSED_CASES)} refused, each naming its node")
+
+    with section("a UV Map node and the layer the export carries"):
+        for uv_layers, accepted in ((None, False), ({"UVMap"}, True), (set(), True), ({"second"}, False), ({"UVMap", "second"}, False)):
+            material, _surface, image = image_material(f"UV Map {sorted(uv_layers) if uv_layers is not None else None}", images / "orm.png")
+            uv = material.node_tree.nodes.new("ShaderNodeUVMap")
+            uv.uv_map = "UVMap"
+            material.node_tree.links.new(uv.outputs["UV"], image.inputs["Vector"])
+            result = adapter.export_material(material, scene, uv_layers=uv_layers)
+            check((result.status == adapter.EXPORTED) == accepted, f"a UV Map node naming 'UVMap' with the meshes' layers {uv_layers}: {result.status} {result.refused}")
+            if not accepted:
+                refused(result.refused[0], "UV Map node", f"'{uv.name}'", "'UVMap'", "active render UV layer", "not known to this export" if uv_layers is None else "'second'")
+            else:
+                check(metadata_of(result.params) == {}, f"an accepted UV Map node wrote keys: {metadata_of(result.params)}")
+        # A UV Map node and a Mapping node before the image: the named layer is the coordinate system, the Mapping node the transform.
+        material, _surface, image = image_material("UV Map then Mapping", images / "orm.png")
+        uv = material.node_tree.nodes.new("ShaderNodeUVMap")
+        material.node_tree.links.new(uv.outputs["UV"], chain_mapping(material, image, scale=(2.0, 1.0, 1.0)).inputs["Vector"])
+        same_metadata(metadata_of(sampled(material, uv_layers={"UVMap"})[0]), {"uv_scale": [2.0, 1.0]}, "a Mapping node after a UV Map node")
+        print("UV Map node: naming the active render layer of every mesh is the uv projection; an unknown mesh, a layer the export does not carry or meshes that disagree are refused, naming the layer")
+
+    with section("defaults write no metadata key; the V flip option; the packed map"):
+        material, _surface, image = image_material("Defaults", images / "orm.png")
+        check(adapter._unexported_texture_settings(image) == [] and adapter._texture_sampling(image, None, True) == ({}, []),
+              f"a new Image Texture node: {adapter._unexported_texture_settings(image)} {adapter._texture_sampling(image, None, True)}")
+        mapping = chain_mapping(material, image)  # a Mapping node at its defaults is the identity
+        check(metadata_of(sampled(material)[0]) == {}, "a Mapping node at its defaults wrote keys")
+        mapping.inputs["Rotation"].default_value = (0.0, 0.0, R30)
+        same_metadata(metadata_of(sampled(material)[0]), engine_keys((1.0, 1.0), R30, (0.0, 0.0)), "a rotated Mapping node")
+        same_metadata(metadata_of(adapter.material_parameters(material, scene, flip_uv_v=False)), {"uv_rotation": math.degrees(R30)}, "the same without the V flip: Blender's transform unchanged")
+        mapping.inputs["Rotation"].default_value = (0.0, 0.0, 0.0)
+        mapping.inputs["Location"].default_value = (F01, F02, 0.0)
+        same_metadata(metadata_of(adapter.material_parameters(material, scene, flip_uv_v=False)), {"uv_translation": [F01, F02]}, "a translation without the V flip")
+        same_metadata(metadata_of(sampled(material)[0]), {"uv_translation": [F01, -F02]}, "a translation with the V flip")
+        # The packed map_orm: two nodes reading one image have to sample it alike.
+        material, surface, image = graph("PackedDiffering")
+        material.node_tree.links.new(separate(material, image).outputs["Green"], surface.inputs["Specular Roughness"])
+        second = material.node_tree.nodes.new("ShaderNodeTexImage")
+        second.image = image.image
+        second.extension = "CLIP"
+        material.node_tree.links.new(separate(material, second).outputs["Blue"], surface.inputs["Base Metalness"])
+        refuses(material, "map_orm", "sample it differently", label="an ORM pair sampled differently")
+        second.extension = "REPEAT"
+        check("map_orm" in adapter.material_parameters(material, scene), "an ORM pair sampled alike is refused")
+        second.extension = image.extension = "CLIP"
+        packed = adapter.material_parameters(material, scene)
+        check(packed["map_orm_wrap_u"] == "border" and packed["map_orm_wrap_v"] == "border", f"the packed map's sampling: {packed}")
+        print("defaults: a node at its defaults writes no metadata key; flip_uv_v = False leaves the transform in Blender's UV space; the packed map_orm needs two nodes that sample alike")
+
+    # ---- build_node shows a map's sampling metadata, and material_parameters reads it back ------------------------
+    with section("build_node with sampling metadata"):
+        meta = dict(params, map_base_color_uv_scale=[2.0, 3.0], map_base_color_uv_rotation=30.0, map_base_color_uv_translation=[0.1, 0.2],
+                    map_base_color_wrap_u="clamp", map_base_color_wrap_v="clamp", map_base_color_filter="nearest", map_base_color_projection="uv")
+        built = adapter.material_parameters(build_material("Meta", meta, images), scene)
+        for key in ("map_base_color_uv_scale", "map_base_color_uv_rotation", "map_base_color_uv_translation", "map_base_color_wrap_u", "map_base_color_wrap_v", "map_base_color_filter"):
+            check(same_value(key, built.get(key), meta[key]), f"{key}: built with the node and exported again gives {built.get(key)!r}, expected {meta[key]!r}")
+        check("map_base_color_projection" not in built, "the default uv projection was written as a key")
+        tree = bpy.data.materials["Meta"].node_tree
+        image = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeTexImage" and n.image.name == "albedo.png")
+        transform = image.inputs["Vector"].links[0].from_node
+        check(image.extension == "EXTEND" and image.interpolation == "Closest", f"build_node's image node: extension {image.extension}, interpolation {image.interpolation}")
+        check(transform.bl_idname == "ShaderNodeMapping" and transform.vector_type == "POINT" and transform.inputs["Vector"].links[0].from_node.bl_idname == "ShaderNodeTexCoord",
+              f"build_node's transform is not a Mapping node after Texture Coordinate.UV: {transform}")
+        for token in ("box", "sphere", "tube"):
+            try:
+                adapter.build_node(bpy.data.node_groups.new("x", "ShaderNodeTree"), {"map_base_color": "albedo.png", "map_base_color_projection": token}, images)
+                raise AssertionError(f"build_node showed {token}")
+            except ConversionError as error:
+                refused(str(error), "map_base_color_projection", f"{token!r}", "Aether's definitions")
+        try:
+            adapter.build_node(bpy.data.node_groups.new("x", "ShaderNodeTree"), {"map_base_color": "albedo.png", "map_base_color_wrap_u": "clamp", "map_base_color_wrap_v": "mirror"}, images)
+            raise AssertionError("build_node showed two wrap modes")
+        except ConversionError as error:
+            refused(str(error), "map_base_color", "wrap_u", "wrap_v", "one extension")
+        # flip_v (a mesh imported from an Aether OBJ as it is): the transform, then the V flip - two Mapping nodes.
+        flipped = build_material("MetaFlipped", meta, images, flip_v=True).node_tree
+        image = next(n for n in flipped.nodes if n.bl_idname == "ShaderNodeTexImage" and n.image.name == "albedo.png")
+        last = image.inputs["Vector"].links[0].from_node
+        check(tuple(last.inputs["Location"].default_value) == (0.0, 1.0, 0.0) and tuple(last.inputs["Scale"].default_value) == (1.0, -1.0, 1.0) and last.inputs["Vector"].links[0].from_node.bl_idname == "ShaderNodeMapping",
+              f"flip_v: the V flip does not follow the transform: {last}")
+        # The default build flips V for a mesh imported from an Aether OBJ; on the way back that graph is a transform like
+        # any other: Location (0, 1) and Scale (1, -1) fold to the engine's V flip itself.
+        back = adapter.material_parameters(build_material("Flipped", {"map_base_color": "albedo.png"}, images, flip_v=True), scene)
+        same_metadata(metadata_of(back), {"uv_scale": [1.0, -1.0], "uv_translation": [0.0, 1.0]}, "a V-flipped graph read back")
+        print("build_node: a map's transform, wrap and filter are shown in the node graph and read back; a projection other than uv and two wrap modes are refused")
+
 
     # A Normal Map node that names a UV layer, or is in the DirectX convention; `base` in either position.
     def normal_graph(name: str) -> tuple:
@@ -924,27 +1405,27 @@ with tempfile.TemporaryDirectory() as temp_dir:
     check(export(out / "cube.scene.toml", material_libraries="hand.materials.toml")[0] == {"FINISHED"} and report_path.read_text(encoding="utf-8") == before,
           "the same scene does not give the same report")
 
-    # A material's description is written; its tags are in the report only, the format has no key for them.
+    # A material's description and tags are written, by the shared library writer, at the head of its table.
     paint["description"] = "Blue paint"
     paint["tags"] = "hero, blue"
     check(export(out / "cube.scene.toml")[0] == {"FINISHED"}, "the export with a described material did not finish")
     library = tomllib.loads((out / "cube.scene.materials.toml").read_text())
-    check(library["Paint"]["description"] == "Blue paint" and "tags" not in library["Paint"], f"the description of Paint: {library['Paint'].get('description')!r}")
+    check(library["Paint"]["description"] == "Blue paint" and library["Paint"].get("tags") == ["hero", "blue"], f"the description and tags of Paint: {library['Paint'].get('description')!r} {library['Paint'].get('tags')!r}")
     check(library["Paint"]["map_orm"] == "textures/orm.png" and library["Paint"]["specular_ior"] == 1.5, "the description changed the parameters")
     entry = json.loads(report_path.read_text(encoding="utf-8"))["materials"][0]
     check(entry["description"] == "Blue paint" and entry["tags"] == ["hero", "blue"], f"the report's description and tags: {entry}")
     paint_text = (out / "cube.scene.materials.toml").read_text()
-    check(paint_text.index("[Paint]\ndescription = ") < paint_text.index("base_weight"), "the description is not written at the head of the table")
-    del paint["description"], paint["tags"]
-
-    # Without descriptions the exporter's library writer is the shared one, byte for byte.
-    params = {key: value for key, value in library["Paint"].items() if key != "description"}
-    check("description" in library["Paint"], "the library lost the description before the writer check")
+    positions = [paint_text.find(token) for token in ("[Paint]\ndescription = ", "tags = ", "base_weight")]
+    check(-1 not in positions and positions == sorted(positions) and len(set(positions)) == len(positions), f"the description and the tags are not written at the head of the table: {positions}")
+    openpbr.validate_parameters(library["Paint"], "Paint")
+    # The exporter has no library writer of its own: its file is what the shared writer writes from the same tables.
     shared = out / "shared.materials.toml"
-    openpbr.write_material_library(shared, {"Paint": params})
-    own = out / "own.materials.toml"
-    b2a._write_material_library(own, {"Paint": params})
-    check(shared.read_bytes() == own.read_bytes(), "the exporter's library writer differs from the shared writer without descriptions")
+    openpbr.write_material_library(shared, {"Paint": library["Paint"]})
+    check(shared.read_bytes() == (out / "cube.scene.materials.toml").read_bytes(), "the exporter's library differs from the shared writer's")
+    check(not hasattr(b2a, "_write_material_library"), "the exporter still has a library writer of its own")
+    paint["tags"] = ["a", "b"]
+    check(export(out / "cube.scene.toml")[0] == {"FINISHED"} and tomllib.loads((out / "cube.scene.materials.toml").read_text())["Paint"].get("tags") == ["a", "b"], "a list of tags is not written")
+    del paint["description"], paint["tags"]
 
     # Material settings Aether cannot represent: a warning in the console and in the report.
     paint.surface_render_method = "BLENDED"
@@ -975,23 +1456,23 @@ with tempfile.TemporaryDirectory() as temp_dir:
     # An inexact graph on a used slot cancels the export before the scene and the library are
     # written; the report is written first and names the material, the node and the setting.
     cube.data.materials.clear()
-    cube.data.materials.append(build_material("Broken", {"map_base_color": "albedo.png"}, source, flip_v=True))
+    cube.data.materials.append(broken_material("Broken", source))
     try:
         export(out / "broken.scene.toml")
         raise AssertionError("the export finished although a graph is not exact")
     except RuntimeError as error:  # Blender hands an operator's ERROR report to the caller
-        refused(str(error), "Broken", "ShaderNodeMapping", "no exact Aether equivalent")
+        refused(str(error), "Broken", "Image Texture", "color_mapping.brightness/contrast/saturation", "no exact Aether equivalent")
     check(not (out / "broken.scene.toml").exists() and not (out / "broken.scene.materials.toml").exists(),
           "files were written although the export stopped")
     report = json.loads((out / "broken.scene.materials.report.json").read_text(encoding="utf-8"))
     check(report["library"] is None and [(e["name"], e["status"]) for e in report["materials"]] == [("Broken", "refused")]
-          and "ShaderNodeMapping" in report["materials"][0]["refused"][0] and "textures" not in report["materials"][0],
+          and "color_mapping.brightness/contrast/saturation" in report["materials"][0]["refused"][0] and "textures" not in report["materials"][0],
           f"the report of a stopped export: {report['materials']}")
     try:
         b2a._export_openpbr_materials([cube], bpy.context.scene, out / "broken.scene.toml")
         raise AssertionError("the helper exported an inexact graph")
     except ConversionError as error:
-        refused(str(error), "Broken", "ShaderNodeMapping", "no exact Aether equivalent")
+        refused(str(error), "Broken", "Image Texture", "color_mapping.brightness/contrast/saturation", "no exact Aether equivalent")
 
     # Only the slots faces use are inspected: a broken graph on a slot no face uses is neither
     # exported nor a reason to stop; a face on that slot makes it one.
@@ -999,7 +1480,7 @@ with tempfile.TemporaryDirectory() as temp_dir:
     bpy.ops.mesh.primitive_cube_add()
     multi = bpy.context.object
     multi.data.materials.append(build_material("Used", {"base_color": [0.1, 0.2, 0.3], "map_base_color": "albedo.png"}, source))
-    multi.data.materials.append(build_material("Unused", {"map_base_color": "albedo.png"}, source, flip_v=True))
+    multi.data.materials.append(broken_material("Unused", source))
     multi.data.materials.append(None)
     for polygon in multi.data.polygons:
         polygon.material_index = 2  # the empty slot: unbound, the OBJ binds it to openpbr_default
@@ -1017,7 +1498,7 @@ with tempfile.TemporaryDirectory() as temp_dir:
         export(out / "multi2.scene.toml", material_libraries="")
         raise AssertionError("the export finished although a used slot's graph is not exact")
     except RuntimeError as error:
-        refused(str(error), "Unused", "ShaderNodeMapping", "no exact Aether equivalent")
+        refused(str(error), "Unused", "Image Texture", "color_mapping.brightness/contrast/saturation", "no exact Aether equivalent")
     check(not (out / "multi2.scene.toml").exists(), "the scene was written although the export stopped")
     report = json.loads((out / "multi2.scene.materials.report.json").read_text(encoding="utf-8"))
     check(sorted((entry["name"], entry["status"]) for entry in report["materials"]) == [("Unused", "refused"), ("Used", "exported")]
@@ -1054,6 +1535,129 @@ with tempfile.TemporaryDirectory() as temp_dir:
           == [("SuppliedElsewhere", "skipped-non-openpbr", "ShaderNodeBsdfPrincipled"), ("NothingFeedsIt", "skipped-non-openpbr", "")],
           f"the report of skipped materials: {report['materials']}")
     check(report["library"] is None, f"a library is named although none was written: {report['library']}")
+
+    # ---- every sampling setting through the real operator: the library, the report and the console --------------
+    for obj in list(bpy.data.objects):  # the scene of the blocks above: only the cube below exports here
+        bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.ops.mesh.primitive_cube_add()
+    sampled_cube = bpy.context.object
+
+    def exported_as(name):
+        """Export `name>.scene.toml` through the operator: (the material's table, its report entry, the console)."""
+        result, console = export(out / f"{name}.scene.toml")
+        check(result == {"FINISHED"}, f"the export of {name} did not finish: {result}")
+        library = tomllib.loads((out / f"{name}.scene.materials.toml").read_text())
+        report = json.loads((out / f"{name}.scene.materials.report.json").read_text(encoding="utf-8"))
+        check([entry["name"] for entry in report["materials"]] == [name] and report["library"] == f"{name}.scene.materials.toml",
+              f"the report of {name}: {report['materials']}")
+        return library[name], report["materials"][0], console
+
+    def bind_alone(material):
+        sampled_cube.data.materials.clear()
+        sampled_cube.data.materials.append(material)
+
+    def approximation_lines(console, name):
+        """The console lines that report an approximation (the operator's `Warning:` report echoes them)."""
+        return [line for line in console.splitlines() if line.startswith("Aether export: ") and "approximation: " in line]
+
+    for label in EXPORTED_CASES:
+        with section(f"through the operator: {label}"):
+            setup, keys, approximations, _fragments = CASES[label]
+            name = f"E2 {label}"
+            material, _surface, image = image_material(name, source / "albedo.png")
+            setup(material, image)
+            bind_alone(material)
+            table, entry, console = exported_as(name)
+            same_metadata(metadata_of(table), keys, f"the operator: {label}")
+            texture = next(t for t in entry["textures"] if t["map"] == "map_base_color")
+            check(texture.get("metadata", {}) == keys, f"{label}: the report's metadata {texture.get('metadata')}, expected {keys}")
+            check(all(not key.startswith("map_base_color_") or key == "map_base_color_colorspace" or key[len("map_base_color_"):] in keys for key in table),
+                  f"{label}: a metadata key the case does not expect: {[key for key in table if key.startswith('map_base_color_')]}")
+            lines = approximation_lines(console, name)
+            if approximations:
+                check(len(texture.get("approximations", [])) == approximations and len(lines) == approximations
+                      and all(line.startswith(f"Aether export: material '{name}': map_base_color: approximation: ") for line in lines),
+                      f"{label}: the console and the report on the approximation: {console} {texture}")
+                check(texture["approximations"] == [line.split("approximation: ", 1)[1] for line in lines], f"{label}: the report's approximations are not the console lines': {texture['approximations']} {lines}")
+                check("warnings" not in entry, f"{label}: an approximation is a warning in the report: {entry}")
+            else:
+                check("approximations" not in texture and not lines and "Aether export: material" not in console, f"{label}: a reported approximation: {console} {texture}")
+            # The library the operator wrote is what the shared writer writes from the same table, byte for byte.
+            shared = out / "shared.materials.toml"
+            openpbr.write_material_library(shared, {name: table})
+            check(shared.read_bytes() == (out / f"{name}.scene.materials.toml").read_bytes(), f"{label}: the operator's library differs from the shared writer's")
+    for label in REFUSED_CASES:
+        with section(f"through the operator, refused: {label}"):
+            setup, _keys, _approximations, fragments = CASES[label]
+            name = f"E2 refused {label}"
+            material, _surface, image = image_material(name, source / "albedo.png")
+            setup(material, image)
+            bind_alone(material)
+            try:
+                export(out / f"{name}.scene.toml")
+                raise AssertionError(f"the export finished although {label}")
+            except RuntimeError as error:  # Blender hands an operator's ERROR report to the caller
+                refused(str(error), name, *fragments)
+            check(not (out / f"{name}.scene.toml").exists() and not (out / f"{name}.scene.materials.toml").exists(), f"{label}: files were written although the export stopped")
+            report = json.loads((out / f"{name}.scene.materials.report.json").read_text(encoding="utf-8"))
+            check([(e["name"], e["status"]) for e in report["materials"]] == [(name, "refused")] and report["library"] is None and "textures" not in report["materials"][0],
+                  f"{label}: the report of the stopped export: {report['materials']}")
+            refused(report["materials"][0]["refused"][0], *fragments)
+    print(f"sampling through the operator: {len(EXPORTED_CASES)} settings exported with their keys, their report entries and their console lines, {len(REFUSED_CASES)} refused with the scene and the library unwritten")
+
+    # The default node: the library carries no metadata key, and is the shared writer's file.
+    with section("through the operator: a default node writes no metadata key"):
+        material, _surface, image = image_material("E2 default", source / "albedo.png")
+        bind_alone(material)
+        table, entry, console = exported_as("E2 default")
+        check([key for key in table if key.startswith("map_base_color_")] == ["map_base_color_colorspace"], f"a default node wrote metadata keys: {table}")
+        check("metadata" not in entry["textures"][0] and "approximations" not in entry["textures"][0] and not approximation_lines(console, "E2 default"), f"a default node: {entry['textures'][0]} {console}")
+        shared = out / "shared.materials.toml"
+        openpbr.write_material_library(shared, {"E2 default": table})
+        check(shared.read_bytes() == (out / "E2 default.scene.materials.toml").read_bytes(), "the default library is not the shared writer's")
+
+    # The OBJ carries the UV layer Blender renders with: the active render one, not the one Blender's OBJ exporter
+    # picks when it is not the active one. Measured above: with 'A' active and 'B' the active render layer, the OBJ holds B.
+    with section("the OBJ carries the active render UV layer; a UV Map node naming it is the uv projection"):
+        for obj in list(bpy.data.objects):
+            bpy.data.objects.remove(obj, do_unlink=True)
+        mesh = bpy.data.meshes.new("two layers")
+        mesh.from_pydata([(-1.0, -1.0, 0.0), (1.0, -1.0, 0.0), (1.0, 1.0, 0.0), (-1.0, 1.0, 0.0)], [], [(0, 1, 2, 3)])
+        layer_a = mesh.uv_layers.new(name="A")
+        layer_b = mesh.uv_layers.new(name="B")
+        for layer, value in ((layer_a, 0.25), (layer_b, 0.625)):
+            for loop in layer.data:
+                loop.uv = (value, value)
+        plane = bpy.data.objects.new("TwoLayers", mesh)
+        bpy.context.scene.collection.objects.link(plane)
+        mesh.uv_layers.active = layer_a
+        layer_a.active_render = False
+        layer_b.active_render = True
+        material, _surface, image = image_material("E2 named layer", source / "albedo.png")
+        uv = material.node_tree.nodes.new("ShaderNodeUVMap")
+        uv.uv_map = "B"
+        material.node_tree.links.new(uv.outputs["UV"], image.inputs["Vector"])
+        mesh.materials.append(material)
+        check(mesh.uv_layers.active.name == "A" and [layer.name for layer in mesh.uv_layers if layer.active_render] == ["B"], "the fixture: A active, B the active render layer")
+        table, entry, console = exported_as("E2 named layer")
+        vt = [line.split()[1:] for line in (out / "TwoLayers.obj").read_text().splitlines() if line.startswith("vt ")]
+        check(vt and all(float(u) == 0.625 and float(v) == 0.375 for u, v in vt), f"the OBJ does not carry the active render layer B: {vt}")
+        check(mesh.uv_layers.active.name == "A", "the export left the active UV layer changed")
+        check(metadata_of(table) == {}, f"a UV Map node naming the exported layer wrote keys: {metadata_of(table)}")
+        uv.uv_map = "A"
+        try:
+            export(out / "E2 other layer.scene.toml")
+            raise AssertionError("a UV Map node naming the layer the OBJ does not carry was exported")
+        except RuntimeError as error:
+            refused(str(error), "UV Map node", f"'{uv.name}'", "'A'", "'B'", "active render UV layer")
+        report = json.loads((out / "E2 other layer.scene.materials.report.json").read_text(encoding="utf-8"))
+        check([(e["name"], e["status"]) for e in report["materials"]] == [("E2 named layer", "refused")] and "'B'" in report["materials"][0]["refused"][0], f"the report: {report['materials']}")
+        uv.uv_map = ""
+        exported_as("E2 named layer")
+        check(next(line.split()[1:] for line in (out / "TwoLayers.obj").read_text().splitlines() if line.startswith("vt ")) == ["0.625000", "0.375"], "an empty UV Map node changed the OBJ")
+        print("UV layers: the OBJ carries the active render layer (measured: Blender's OBJ exporter alone would write the active one); a UV Map node naming it exports, naming the other layer is refused with both names")
+
+
 
 # ---- DirectX normal maps through the operator: flipped exactly, or refused ---------------------------------
 # A Normal Map node in the DirectX convention exports. The exporter writes the image again with its green
@@ -1296,3 +1900,8 @@ with tempfile.TemporaryDirectory() as temp_dir:
           f"16-bit PNG {'converted' if writer_keeps_16bit else 'refused'}; OpenGL copies byte-identical")
 
 print(f"blender_to_aether OpenPBR materials through the exporter: {CHECKS} checks passed in total")
+if FAILURES:
+    print(f"blender_to_aether OpenPBR materials: {len(FAILURES)} FAILED checks ({'fail-before mode' if FAIL_BEFORE else 'unexpected'}):")
+    for failure in FAILURES:
+        print(f"  {failure}")
+    raise SystemExit(1)

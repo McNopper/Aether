@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Aether Scene Exporter",
     "author": "Aether Tools",
-    "version": (1, 7, 0),
+    "version": (1, 8, 0),
     "blender": (5, 4, 0),
     "location": "File > Export > Aether Scene (.scene.toml)",
     "description": "Export Blender scenes to Aether scene/animation/camera/OBJ files and OpenPBR materials",
@@ -36,10 +36,9 @@ from scene_to_aether.format import (
     quote as _quote,
     single_precision_text as _single_precision_text,
     unique_name,
-    write_toml as _write_toml,
     ConversionError,
 )
-from scene_to_aether.openpbr import OPENPBR_VERSION, material_table_name, validate_parameters
+from scene_to_aether.openpbr import OPENPBR_VERSION, write_material_library
 
 from .openpbr_materials import EXPORTED, REFUSED, export_material
 
@@ -191,6 +190,20 @@ def _restore_default_faces(obj: bpy.types.Object, state) -> None:
     obj.active_material_index = active_index
 
 
+def _active_render_uv_layer(mesh) -> object | None:
+    """The UV layer Blender renders with: the active render one (``active_render``), else the active one, else None.
+
+    Blender's OBJ exporter writes another: the active layer, the one selected in the UV Maps list
+    (``Mesh::active_uv_map_name``, measured on 5.4.0 Alpha c90c5498ec8d: with ``A`` active and ``B`` the
+    active render layer, the OBJ carries ``A``). The renderers sample the active render layer, so that is
+    the layer the exported OBJ has to carry; ``_export_obj_file`` makes it the active one for the export.
+    """
+    layers = mesh.uv_layers
+    if not len(layers):
+        return None
+    return next((layer for layer in layers if layer.active_render), layers.active)
+
+
 def _export_obj_file(
     obj: bpy.types.Object,
     obj_path: Path,
@@ -201,6 +214,14 @@ def _export_obj_file(
     prev_active = bpy.context.view_layer.objects.active
     prev_selected = [o for o in bpy.context.selected_objects]
     default_faces = _prepare_default_faces(obj)
+    # The OBJ has to carry the UV layer Blender renders with (the active render one), which the OBJ
+    # exporter does not write when it is not the active one: make it the active one for the export.
+    uv_layer = _active_render_uv_layer(obj.data)
+    prev_uv_active = obj.data.uv_layers.active
+    if uv_layer is not None and prev_uv_active is not None and uv_layer.name != prev_uv_active.name:
+        obj.data.uv_layers.active = uv_layer
+    else:
+        prev_uv_active = None
     if default_faces is not None and len(obj.data.materials) > 1:
         # A mixed bound/unbound mesh needs usemtl regions even if only one authored slot
         # was non-empty before the default was added.
@@ -292,6 +313,8 @@ def _export_obj_file(
             converted_lines.append(line)
         obj_path.write_text("\n".join(converted_lines) + "\n", encoding="utf-8", newline="\n")
     finally:
+        if prev_uv_active is not None:
+            obj.data.uv_layers.active = prev_uv_active
         _restore_default_faces(obj, default_faces)
         obj.matrix_world = saved_matrix
         bpy.context.view_layer.update()
@@ -1508,8 +1531,9 @@ def _generator_field() -> str:
     return "blender_to_aether/" + ".".join(str(part) for part in bl_info["version"])
 
 
-def _used_materials(objects: Iterable[bpy.types.Object]) -> dict[bpy.types.Material, None]:
-    """The materials the faces of the mesh ``objects`` are rendered with, in first-use order.
+def _used_materials(objects: Iterable[bpy.types.Object]) -> dict[bpy.types.Material, set[str]]:
+    """The materials the faces of the mesh ``objects`` are rendered with, in first-use order, each with the
+    names of the UV layers its meshes are exported with.
 
     Only a slot that owns faces is part of the export: the OBJ exporter writes a ``usemtl`` line only
     for such a slot, and a material no face uses is neither bound nor written - a broken graph on an
@@ -1519,42 +1543,29 @@ def _used_materials(objects: Iterable[bpy.types.Object]) -> dict[bpy.types.Mater
     material lags behind (a property a script sets is not in it until the next full evaluation).
     A face whose slot is empty or out of range is unbound; the OBJ export binds it to
     ``openpbr_default``.
+
+    The set of a material holds, per mesh whose faces use it, the name of the UV layer the OBJ of that
+    mesh carries (``_active_render_uv_layer``; a mesh without UV layers adds nothing). The material
+    export accepts a UV Map node that names a layer only when that is the layer of every such mesh.
     """
 
-    used: dict[bpy.types.Material, None] = {}
+    used: dict[bpy.types.Material, set[str]] = {}
     depsgraph = bpy.context.evaluated_depsgraph_get()
     for obj in objects:
         if obj.type != "MESH":
             continue
         evaluated = obj.evaluated_get(depsgraph)
         slots = [slot.material for slot in evaluated.material_slots]
+        uv_layer = _active_render_uv_layer(evaluated.data)
         for polygon in evaluated.data.polygons:
             index = polygon.material_index
             if 0 <= index < len(slots) and slots[index] is not None:
                 material = slots[index]
-                used.setdefault(material.original if material.is_evaluated else material)
+                material = material.original if material.is_evaluated else material
+                used.setdefault(material, set())
+                if uv_layer is not None:
+                    used[material].add(uv_layer.name)
     return used
-
-
-def _write_material_library(path: Path, library: dict[str, dict[str, object]]) -> None:
-    """``scene_to_aether.openpbr.write_material_library``, plus the ``description`` of a material table.
-
-    The description is one of the three metadata keys of a material (Aether README, Material
-    libraries), not an OpenPBR input: the parameter validation refuses it, so it is written apart
-    from the validated parameters. Without descriptions the file is the shared writer's, byte for
-    byte (the test pins this).
-    """
-
-    lines = [f"model = {_quote('openpbr')}", f"colorspace = {_quote('lin_rec709_scene')}", ""]
-    for name, table in library.items():
-        params = {key: value for key, value in table.items() if key != "description"}
-        validate_parameters(params, f"material {name!r}")
-        lines.append(f"[{material_table_name(name)}]")
-        if "description" in table:
-            lines.append(f"description = {_quote(str(table['description']))}")
-        lines.extend(f"{key} = {_format_value(value)}" for key, value in params.items())
-        lines.append("")
-    _write_toml(path, lines)
 
 
 def _material_report_path(scene_path: Path) -> Path:
@@ -1577,21 +1588,42 @@ def _write_material_report(path: Path, scene_path: Path, entries: list[dict[str,
     path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 
 
+def _texture_entry(texture) -> dict[str, object]:
+    """One map of the materials report: the Aether key, the Blender image, where it came from, the path written,
+    its colour space, its conversion when the file is not the image's own, the sampling metadata it carries beyond
+    the defaults and the approximations among them."""
+
+    entry: dict[str, object] = {"map": texture.map, "image": texture.image, "source": texture.source, "path": texture.path, "colorspace": texture.colorspace}
+    if texture.conversion:
+        entry["conversion"] = texture.conversion
+    if texture.metadata:
+        entry["metadata"] = dict(texture.metadata)
+    if texture.approximations:
+        entry["approximations"] = list(texture.approximations)
+    return entry
+
+
 def _export_openpbr_materials(
     objects: Iterable[bpy.types.Object],
     scene: bpy.types.Scene,
     scene_path: Path,
+    flip_uv_v: bool = True,
 ) -> tuple[str, list[str], list[str]]:
     """Write ``<scene>.materials.toml`` and ``<scene>.materials.report.json`` from the materials the
     faces of the mesh ``objects`` use; return the library's file name ("" when there is none), the
-    material warnings and the notices (one per DirectX normal map the export converted).
+    material warnings (with the approximations) and the notices (one per DirectX normal map the export
+    converted).
 
     Every parameter is OpenPBR's, in OpenPBR's unit (``openpbr_materials``); textures are copied
-    under ``textures`` beside the scene. A material whose surface is another shader is not exported:
-    the meshes keep its name, so a library named in the export options can supply it. An OpenPBR
-    node graph without an exact Aether equivalent - or whose DirectX normal map Blender does not
-    write back exactly - stops the export with one message that names every such node; nothing is
-    approximated. The report is written before that, so the refusals are in the
+    under ``textures`` beside the scene, each with the sampling metadata of its Image Texture node. The
+    library is written by the shared writer (``scene_to_aether.openpbr.write_material_library``), which
+    validates every table including the material's ``description`` and ``tags``. ``flip_uv_v`` is the
+    operator's option: the texture transforms are written for the OBJ it writes. A material whose surface
+    is another shader is not exported: the meshes keep its name, so a library named in the export options
+    can supply it. An OpenPBR node graph without an exact Aether equivalent - or whose DirectX normal map
+    Blender does not write back exactly - stops the export with one message that names every such node;
+    nothing is approximated silently: what is written although it is not exact is a warning here, an
+    ``approximations`` entry in the report. The report is written before that, so the refusals are in the
     file; the scene and the library are not written then, while textures that materials before the
     refusing one had copied stay under ``textures``.
     """
@@ -1602,9 +1634,10 @@ def _export_openpbr_materials(
     notices: list[str] = []
     entries: list[dict[str, object]] = []
     failures: list[str] = []
-    for material in used:
-        result = export_material(material, scene, scene_path.parent / "textures")
+    for material, uv_layers in used.items():
+        result = export_material(material, scene, scene_path.parent / "textures", uv_layers=uv_layers, flip_uv_v=flip_uv_v)
         notices.extend(result.notices)
+        warnings.extend(result.approximations)
         entry: dict[str, object] = {"name": material.name, "status": result.status, "node": result.node, "node_type": result.node_type}
         if result.description:
             entry["description"] = result.description
@@ -1619,14 +1652,14 @@ def _export_openpbr_materials(
             entry["refused"] = result.refused
             failures.append(f"material {material.name!r}: {result.refused[0]}")
         elif result.status == EXPORTED:
-            entry["textures"] = [
-                {"map": texture.map, "image": texture.image, "source": texture.source, "path": texture.path, "colorspace": texture.colorspace}
-                | ({"conversion": texture.conversion} if texture.conversion else {})
-                for texture in result.textures
-            ]
-            table = dict(result.params or {})
+            entry["textures"] = [_texture_entry(texture) for texture in result.textures]
+            # The material's metadata at the head of its table, then its parameters (Aether README, Material libraries).
+            table: dict[str, object] = {}
             if result.description:
                 table["description"] = result.description
+            if result.tags:
+                table["tags"] = list(result.tags)
+            table.update(result.params or {})
             library[material.name] = table
         entries.append(entry)
     library_path = scene_path.with_suffix(".materials.toml")
@@ -1642,7 +1675,7 @@ def _export_openpbr_materials(
         )
     if not library:
         return "", warnings, notices
-    _write_material_library(library_path, library)
+    write_material_library(library_path, library)
     return library_path.name, warnings, notices
 
 
@@ -3028,7 +3061,7 @@ class AetherSceneExporter(Operator, ExportHelper):
         # notice: one console line per converted image.
         try:
             exported_library, material_warnings, material_notices = (
-                _export_openpbr_materials(objects, context.scene, scene_path)
+                _export_openpbr_materials(objects, context.scene, scene_path, flip_uv_v=self.flip_uv_v)
                 if self.export_materials
                 else ("", [], [])
             )

@@ -28,7 +28,26 @@ What is exact, and therefore exported as a texture reference:
 * a float input <- the Red output of a Separate Color node fed by an image;
 * `emission_luminance` <- that Red output directly, or through one Multiply node whose other
   input is a constant: the map times the material's scale (the one math shape that is exact);
-* `specular_roughness` <- Green and `base_metalness` <- Blue of ONE image: the packed `map_orm`.
+* `specular_roughness` <- Green and `base_metalness` <- Blue of ONE image: the packed `map_orm`;
+* how an Image Texture node samples its image, as the map's sampling metadata (Aether README, Texture
+  metadata; `engine_space_transform`, `_texture_sampling`): the node's own texture transform and the
+  Mapping nodes before it, folded into one `<map>_uv_scale` / `_uv_rotation` / `_uv_translation`
+  triple; `extension` as `<map>_wrap_u` and `_wrap_v`; `interpolation` Linear or Closest as
+  `<map>_filter`; the vector from `Texture Coordinate.UV` (or a UV Map node naming the UV layer the
+  exported OBJ carries) as the `uv` projection.
+
+What is exported as an approximation and said so, in the report (`approximations`) and on the console:
+
+* `interpolation` Cubic or Smart as `<map>_filter = linear`: Aether has a bilinear or a nearest
+  filter and no cubic one;
+* `projection` Box, Sphere or Tube with the vector from `Texture Coordinate.Object` as
+  `<map>_projection = box` / `sphere` / `tube`: Aether's projections are its own definitions (Aether
+  README, Texture metadata). Box blends three planar coordinates with the weights |n| / sum(|n|) in
+  one lookup where Cycles samples three planes and blends the colours, switching hard at the default
+  `projection_blend` of 0; sphere and tube measure the direction from the object origin with
+  `u = 0.5` toward +X where Cycles remaps the vector from [0, 1] to [-1, 1] first (its centre is
+  the object-space point (0.5, 0.5, 0.5)) and puts `u = 0.5` toward +Y (Cycles `map_to_sphere` /
+  `map_to_tube`, `svm_node_tex_image_box`; EEVEE's `point_map_to_sphere` / `tex_box_sample_*`).
 
 What is refused, never approximated, with a ConversionError that names the node:
 
@@ -36,13 +55,18 @@ What is refused, never approximated, with a ConversionError that names the node:
   colour that is plugged straight into a float socket (measured on 5.4.0 Alpha 2c94f41737bf:
   0.2126 / 0.7152 / 0.0722), while an Aether float map reads the red channel, so that connection is
   not the same map. A texture uses the active render UV layer of the mesh; a node graph that selects
-  other coordinates has no Aether equivalent;
+  other coordinates (another output of Texture Coordinate, a named UV map the export does not carry,
+  a vertex colour, a Normal Map node on a named UV layer) has no Aether equivalent;
 * a normal map in the DirectX convention when there is no texture directory to write the flipped
   file to (textures referenced in place), or when Blender's image writer does not write that file
   back exactly - a 16-bit PNG in Blender 5.4.0 Alpha (`_flipped_file`);
-* an Image Texture node that is not at its defaults where Aether samples every map alike: the node's
-  own texture transform, projection, wrap mode, interpolation, colour correction, and the layer or
-  pass it reads from a multilayer image. The format has no key for any of them;
+* a texture transform that is not a scale-rotation-translation triple about the view axis: a Mapping
+  node that is not of type Point or takes its Location, Rotation or Scale from the graph, a rotation
+  about X or Y, a non-uniform scale that follows a rotation (`compose_transforms`); a transform
+  together with a box, sphere or tube projection (Blender transforms the vector before it projects
+  it, Aether the projected coordinates); the parts of an Image Texture node's own texture mapping
+  Aether has no key for: its vector type, projection and axes, and its clamp; a `projection_blend`
+  other than 0; `color_mapping`; the layer or pass it reads from a multilayer image;
 * a data map (every map but those of the colour inputs) whose image is in a colour space: Aether
   reads such a map as raw numbers (`data`), so the image has to be Non-Color in Blender;
 * a map of a length input, unless one scene unit is that input's OpenPBR unit: Blender measures the
@@ -74,8 +98,8 @@ import numpy as np
 
 from scene_to_aether.format import ConversionError
 from scene_to_aether.openpbr import (
-    CENTIMETRE, COLOR3, DATA, FLOAT, INPUTS, MICROMETRE, SRGB, TEXTURABLE, VECTOR3, convert_length,
-    default_colorspace, input_of_map, length_from_metres, validate_parameters,
+    CENTIMETRE, COLOR3, DATA, DESCRIPTION, FLOAT, INPUTS, MICROMETRE, SRGB, TAGS, TEXTURABLE, VECTOR3, convert_length,
+    default_colorspace, input_of_map, length_from_metres, texture_metadata_of, validate_parameters,
 )
 
 SURFACE_NODE = "ShaderNodeBsdfOpenPBR"
@@ -119,12 +143,11 @@ COLORSPACES = {
 }
 _BLENDER_NAME_OF = {token: name for name, token in COLORSPACES.items()}
 
-# The Image Texture node as a new node is in Blender 5.4.0 Alpha (c90c5498ec8d). Aether samples every map alike
-# - the mesh's single UV set, no transform, a REPEAT wrap, a linear filter, the first layer of the file - and the
-# format has no key for a transform, a wrap mode, a projection, a filter or a layer, so a map's node has to be
-# at these values. The image user's frame settings (frame, offset, cyclic) are not among them: they select a frame
-# of a sequence or a movie, which are refused as sources, and a still image is loaded by its literal file name
-# whatever they say (measured: a FILE image whose path holds `####` does not resolve a frame).
+# The Image Texture node as a new node is in Blender 5.4.0 Alpha (c90c5498ec8d): flat, repeating, linear, the first layer
+# of the file. What a map's node sets beyond that is either exported - its sampling metadata, below - or refused.
+# The image user's frame settings (frame, offset, cyclic) select a frame of a sequence or a movie, which are refused as
+# sources, and a still image is loaded by its literal file name whatever they say (measured: a FILE image whose path
+# holds `####` does not resolve a frame): they are neither exported nor refused.
 TEXTURE_PROJECTION = "FLAT"
 TEXTURE_EXTENSION = "REPEAT"
 TEXTURE_INTERPOLATION = "Linear"
@@ -132,6 +155,21 @@ TEXTURE_MAPPING_TYPE = "POINT"
 TEXTURE_MAPPING = "FLAT"
 TEXTURE_MAPPING_AXES = ("X", "Y", "Z")
 TEXTURE_COLOR_BLEND = "MIX"
+
+# ---- sampling metadata (Aether README, Texture metadata) --------------------------------------
+# `<map>_wrap_u` / `_wrap_v`: Blender's one `extension` for both axes. This build has no per-axis variant
+# (measured on c90c5498ec8d: the node's RNA has `extension` alone), so both keys carry the same token.
+WRAP_MODES = {"REPEAT": "repeat", "EXTEND": "clamp", "CLIP": "border", "MIRROR": "mirror"}
+# `<map>_filter`: Linear and Closest are Aether's two filters; Cubic and Smart have no counterpart.
+FILTERS = {"Linear": "linear", "Closest": "nearest"}
+CUBIC_FILTERS = ("Cubic", "Smart")
+# `<map>_projection`: Flat is the `uv` projection, the default (no key). The others are Aether's own
+# definitions (the module docstring): exported, and reported as an approximation.
+PROJECTIONS = {"BOX": "box", "SPHERE": "sphere", "TUBE": "tube"}
+PROJECTION_VECTORS = {"FLAT": "UV", "BOX": "Object", "SPHERE": "Object", "TUBE": "Object"}
+TEX_COORD_NODE = "ShaderNodeTexCoord"
+UV_MAP_NODE = "ShaderNodeUVMap"
+MAPPING_NODE = "ShaderNodeMapping"
 
 
 def socket_key(socket) -> str:
@@ -250,11 +288,15 @@ def surface_node(material):
 class _Source:
     """An image as a material graph reaches it, with the node the messages name: the Image Texture
     node, or - when `flip_green` is set - the Normal Map node that reads the image in the DirectX
-    convention (the green channel pointing down): the exported file then has its green channel flipped."""
+    convention (the green channel pointing down): the exported file then has its green channel flipped.
+    `metadata` is the sampling metadata of the Image Texture node as `<map>_<key>` keys without the map
+    (`engine_space_transform`, `_texture_sampling`), `approximations` what of it is not exact."""
 
     image: object
     node: object
     flip_green: bool = False
+    metadata: dict[str, object] = field(default_factory=dict)
+    approximations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -262,7 +304,9 @@ class TextureExport:
     """One map as it is written.
 
     `conversion` is set when the written file is not the image's own: the OpenGL-convention copy of a
-    DirectX normal map, as `{"source", "target", "reason"}`."""
+    DirectX normal map, as `{"source", "target", "reason"}`. `metadata` holds the sampling keys the map
+    carries beyond the defaults (Aether README, Texture metadata), `approximations` the sentences that
+    say which of them are not exact."""
 
     map: str  # the Aether key
     image: str  # the Blender image's name
@@ -270,6 +314,8 @@ class TextureExport:
     path: str  # the path written to the library
     colorspace: str  # the map's colour space token
     conversion: dict[str, str] | None = None
+    metadata: dict[str, object] = field(default_factory=dict)
+    approximations: list[str] = field(default_factory=list)
 
 
 EXPORTED, REFUSED, SKIPPED = "exported", "refused", "skipped-non-openpbr"
@@ -282,10 +328,11 @@ class MaterialExport:
     `status` is `exported` (the parameter table is in `params`), `refused` (the graph has no exact Aether
     equivalent; `refused` says why, nothing is exported) or `skipped-non-openpbr` (the surface is another shader
     or nothing feeds it). `warnings` names what Blender set and Aether has no equivalent for, `notices` what
-    the export did to a texture that the user should know (a DirectX normal map it converted), `ignored_outputs`
-    the Material Output inputs that hold a graph Aether does not export, `textures` the maps written. A material's
-    custom properties `description` and `tags` are read like an object's: the description is written to the
-    material table, the tags only here, because the format has no tags key.
+    the export did to a texture that the user should know (a DirectX normal map it converted), `approximations`
+    what the export wrote although it is not exact (a cubic filter as linear, a box / sphere / tube projection),
+    `ignored_outputs` the Material Output inputs that hold a graph Aether does not export, `textures` the maps
+    written. A material's custom properties `description` and `tags` are read like an object's: both are
+    written to the material table and listed here.
     """
 
     status: str
@@ -295,10 +342,85 @@ class MaterialExport:
     textures: list[TextureExport] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
+    approximations: list[str] = field(default_factory=list)
     ignored_outputs: list[str] = field(default_factory=list)
     description: str = ""
     tags: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)
+
+
+# ---- the texture transform -----------------------------------------------------------------------
+# A texture transform in Blender's UV space as Blender's Mapping node (type Point) and an Image Texture node's own
+# texture mapping define it (Cycles `svm_mapping` and `TextureMapping::compute_transform`, EEVEE `mapping_point` and
+# the matrix of `BKE_texture_mapping_init`, all read from Blender's main branch, the build's branch; Blender 5.4
+# has no CPU path that evaluates a shader node, so this is a reading of the source, not a measurement):
+#     p' = translation + Rot(rotation) * (scale * p),   Rot(t) = [[cos t, -sin t], [sin t, cos t]],
+# the scale per axis first, then the rotation about the view axis (counter-clockwise in UV space), then the
+# translation - the formula of Aether's `<map>_uv_*` keys. Aether evaluates the transform on the texture
+# coordinates of the OBJ, which the exporter writes with the V flipped (`v' = 1 - v`, `flip_uv_v`), and samples
+# the first image row at `v' = 0` where Blender samples it at `v = 1`: the same texel is `q' = (q.x, 1 - q.y)`.
+
+
+@dataclass(frozen=True)
+class UvTransform:
+    """`p' = translation + Rot(rotation) * (scale * p)` on a texture coordinate (u, v): the rotation in radians,
+    counter-clockwise about the view axis."""
+
+    scale: tuple[float, float]
+    rotation: float
+    translation: tuple[float, float]
+
+    def is_identity(self) -> bool:
+        return self.scale == (1.0, 1.0) and self.rotation == 0.0 and self.translation == (0.0, 0.0)
+
+
+IDENTITY_TRANSFORM = UvTransform((1.0, 1.0), 0.0, (0.0, 0.0))
+
+
+def compose_transforms(first: UvTransform, second: UvTransform, what: str) -> UvTransform:
+    """The transform that applies `first`, then `second` - Blender applies a Mapping node before the Image
+    Texture node's own texture mapping, and Mapping nodes in the order they are wired - when that is a
+    scale-rotation-translation triple: `second` scales uniformly, or `first` does not rotate. A non-uniform
+    scale after a rotation shears the coordinates, which the triple cannot hold: refused, naming `what`."""
+
+    uniform = second.scale[0] == second.scale[1]
+    if not uniform and first.rotation != 0.0:
+        raise ConversionError(
+            f"{what}: a rotation of {math.degrees(first.rotation):g} degrees followed by the non-uniform scale "
+            f"({second.scale[0]:g}, {second.scale[1]:g}): the two together are not a scale-rotation-translation "
+            "triple, the only transform Aether's uv_scale, uv_rotation and uv_translation keys hold"
+        )
+    cos, sin = math.cos(second.rotation), math.sin(second.rotation)
+    sx, sy = second.scale
+    return UvTransform(
+        scale=(sx * first.scale[0], sy * first.scale[1]),
+        rotation=first.rotation + second.rotation if uniform else second.rotation,
+        translation=(
+            second.translation[0] + cos * sx * first.translation[0] - sin * sy * first.translation[1],
+            second.translation[1] + sin * sx * first.translation[0] + cos * sy * first.translation[1],
+        ),
+    )
+
+
+def engine_space_transform(transform: UvTransform, flip_v: bool = True) -> UvTransform:
+    """The same lookup in the texture coordinates of the exported OBJ.
+
+    With `flip_v` (the operator's default) the OBJ carries `F(p) = (p.x, 1 - p.y)` and the engine samples
+    the first image row at `v = 0`, so the lookup that lands on the texel Blender looks up with `q` is
+    `F(q)`: the Blender transform conjugated by the flip, `F o T o F`. With scale (sx, sy), the rotation t
+    and the translation (tx, ty) that is the scale (sx, sy), the rotation -t and the translation
+    `(tx - sy * sin t, 1 - ty - sy * cos t)` (the flip mirrors the v axis, which reverses the rotation and
+    moves the origin). Without the flip the engine's texture coordinates are Blender's and the transform is
+    unchanged. The conversion is its own inverse, and the test script proves it point for point against
+    `mathutils` as Blender's rotation and scale."""
+
+    if not flip_v:
+        return transform
+    sx, sy = transform.scale
+    theta = transform.rotation
+    tx, ty = transform.translation
+    cos, sin = math.cos(theta), math.sin(theta)
+    return UvTransform((sx, sy), -theta, (tx - sy * sin, 1.0 - ty - sy * cos))
 
 
 def _upstream(socket):
@@ -312,18 +434,16 @@ def _require_upstream(socket, what: str):
     return upstream
 
 
-def _nondefault_texture_settings(node) -> list[str]:
-    """What an Image Texture node sets beyond a new node, as `setting = value`; empty when Aether samples the
-    image the way Blender does."""
+def _unexported_texture_settings(node) -> list[str]:
+    """What an Image Texture node sets that Aether has no key for, as `setting = value`; empty when nothing of
+    the kind is set. The transform, the wrap mode, the filter and the projection are exported instead
+    (`_texture_sampling`). The image user's frame settings (frame, offset, cyclic, auto-refresh) are neither:
+    they select a frame of a sequence or a movie, which are refused as sources, and a still image is loaded by
+    its literal file name whatever they say (measured on 5.4.0 Alpha: a `FILE` image whose path holds `####`
+    does not resolve a frame)."""
 
     found: list[str] = []
     mapping = node.texture_mapping
-    if tuple(mapping.translation) != (0.0, 0.0, 0.0):
-        found.append(f"texture_mapping.translation = {tuple(mapping.translation)}")
-    if tuple(mapping.rotation) != (0.0, 0.0, 0.0):
-        found.append(f"texture_mapping.rotation = {tuple(mapping.rotation)}")
-    if tuple(mapping.scale) != (1.0, 1.0, 1.0):
-        found.append(f"texture_mapping.scale = {tuple(mapping.scale)}")
     if mapping.vector_type != TEXTURE_MAPPING_TYPE:
         found.append(f"texture_mapping.vector_type = {mapping.vector_type!r}")
     if mapping.mapping != TEXTURE_MAPPING:
@@ -332,12 +452,6 @@ def _nondefault_texture_settings(node) -> list[str]:
         found.append(f"texture_mapping.mapping = {(mapping.mapping_x, mapping.mapping_y, mapping.mapping_z)}")
     if mapping.use_min or mapping.use_max:
         found.append(f"texture_mapping.use_min/use_max = {(mapping.use_min, mapping.use_max)}")
-    if node.projection != TEXTURE_PROJECTION:
-        found.append(f"projection = {node.projection!r}")
-    if node.extension != TEXTURE_EXTENSION:
-        found.append(f"extension = {node.extension!r}")
-    if node.interpolation != TEXTURE_INTERPOLATION:
-        found.append(f"interpolation = {node.interpolation!r}")
     color = node.color_mapping
     if color.use_color_ramp:
         found.append("color_mapping.use_color_ramp = True")
@@ -353,24 +467,266 @@ def _nondefault_texture_settings(node) -> list[str]:
     return found
 
 
-def _image_source(node) -> _Source:
-    """The image an Image Texture node holds, provided Blender and Aether sample it alike: from the mesh's
-    active render UV layer, untransformed, flat, repeating, linear, the first layer of the file."""
+def _own_transform(node) -> UvTransform:
+    """The Image Texture node's own texture transform - `texture_mapping`: translation, rotation, scale - as a
+    `UvTransform`. Blender applies it after the Mapping nodes before the node (Cycles `TextureMapping::compile_begin`,
+    EEVEE `node_shader_gpu_tex_mapping`, both before the projection). The parts Aether has no key for are
+    refused by `_unexported_texture_settings`; a rotation about X or Y, which would turn the z of the vector
+    into the lookup, is refused here."""
+
+    mapping = node.texture_mapping
+    translation = tuple(float(value) for value in mapping.translation)
+    rotation = tuple(float(value) for value in mapping.rotation)
+    scale = tuple(float(value) for value in mapping.scale)
+    if not all(math.isfinite(value) for value in translation + rotation + scale):
+        raise ConversionError(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} has a texture mapping with a non-finite "
+            f"translation {translation}, rotation {rotation} or scale {scale}"
+        )
+    if rotation[0] != 0.0 or rotation[1] != 0.0:
+        raise ConversionError(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} rotates its texture mapping by "
+            f"({rotation[0]:g}, {rotation[1]:g}, {rotation[2]:g}) radians: Aether rotates the texture coordinates about "
+            "the view axis alone"
+        )
+    return UvTransform((scale[0], scale[1]), rotation[2], (translation[0], translation[1]))
+
+
+def _mapping_node_transform(node) -> UvTransform:
+    """A Mapping node before an Image Texture node as a `UvTransform`: of type Point, with constant Location,
+    Rotation and Scale; a muted node passes its vector through and is the identity. Anything else has no Aether
+    equivalent and is refused, naming the node and the setting."""
+
+    if node.mute:
+        return IDENTITY_TRANSFORM
+    if node.vector_type != TEXTURE_MAPPING_TYPE:
+        raise ConversionError(
+            f"the Mapping node {node.name!r} is of type {node.vector_type!r}: Aether's uv_scale, uv_rotation and "
+            "uv_translation keys hold a point transform (type Point)"
+        )
+    values = {}
+    for name in ("Location", "Rotation", "Scale"):
+        socket = node.inputs[name]
+        if socket.is_linked:
+            raise ConversionError(
+                f"the Mapping node {node.name!r} takes its {name} from the node graph ({socket.links[0].from_node.name!r}): "
+                "a transform that is not constant has no Aether equivalent"
+            )
+        values[name] = tuple(float(value) for value in socket.default_value)
+    for name, value in values.items():
+        if not all(math.isfinite(component) for component in value):
+            raise ConversionError(f"the Mapping node {node.name!r} has a non-finite {name} {value}")
+    rx, ry, rz = values["Rotation"]
+    if rx != 0.0 or ry != 0.0:
+        raise ConversionError(
+            f"the Mapping node {node.name!r} rotates by ({rx:g}, {ry:g}, {rz:g}) radians: Aether rotates the texture "
+            "coordinates about the view axis alone"
+        )
+    return UvTransform((values["Scale"][0], values["Scale"][1]), rz, (values["Location"][0], values["Location"][1]))
+
+
+def _vector_chain(image_node) -> tuple[list, object]:
+    """The Mapping nodes before an Image Texture node's Vector input, the one nearest the image first, and the
+    socket that feeds the first of them (None when nothing does); reroutes are followed. The walk stops at the
+    first node that is neither a Mapping node nor a reroute."""
+
+    stages: list = []
+    socket = image_node.inputs["Vector"]
+    seen: set[str] = set()
+    while socket.is_linked:
+        link = socket.links[0]
+        node = link.from_node
+        if node.name in seen:
+            break
+        seen.add(node.name)
+        if node.bl_idname == REROUTE_NODE:
+            socket = node.inputs[0]
+            continue
+        if node.bl_idname != MAPPING_NODE:
+            return stages, link.from_socket
+        stages.append(node)
+        socket = node.inputs["Vector"]
+    return stages, None
+
+
+def _check_vector_source(socket, projection, uv_layers, stages) -> None:
+    """Whether the socket that feeds the Mapping nodes (or the image node itself) is the coordinate system of the
+    node's projection: `Texture Coordinate.UV`, or a UV Map node naming the UV layer the export carries, for Flat;
+    `Texture Coordinate.Object` for Box, Sphere and Tube. `uv_layers` is the set of active render UV layer names of
+    the meshes that use the material (None when they are not known). Anything else is refused, naming the node."""
+
+    where = f"the Mapping node {stages[-1].name!r}" if stages else "the Image Texture node"
+    if socket is None:
+        if projection != TEXTURE_PROJECTION:
+            raise ConversionError(
+                f"nothing feeds the Vector input of {where} while projection = {projection!r}: Blender projects the "
+                f"texture coordinates of the mesh, not the object space Aether's {PROJECTIONS[projection]} projection "
+                "reads; connect the Object output of a Texture Coordinate node"
+            )
+        return
+    node = socket.node
+    wanted = PROJECTION_VECTORS[projection]
+    if node.bl_idname == TEX_COORD_NODE:
+        if socket.name != wanted:
+            raise ConversionError(
+                f"{where} takes its vector from the {socket.name!r} output of the Texture Coordinate node {node.name!r}: "
+                f"the {projection.lower()} projection reads its {wanted} output, and {socket.name!r} is another coordinate "
+                "system Aether has no projection for"
+            )
+        if node.object is not None:
+            raise ConversionError(
+                f"the Texture Coordinate node {node.name!r} takes its object coordinates from the object {node.object.name!r}: "
+                "Aether's projections read the object space of the instance itself"
+            )
+        if node.from_instancer:
+            raise ConversionError(
+                f"the Texture Coordinate node {node.name!r} reads the coordinates of the parent of the instance "
+                "(from_instancer): Aether's projections read the object space of the instance itself"
+            )
+        return
+    if node.bl_idname == UV_MAP_NODE:
+        if projection != TEXTURE_PROJECTION:
+            raise ConversionError(
+                f"{where} takes its vector from the UV Map node {node.name!r}: the {projection.lower()} projection reads "
+                "the object space (the Object output of a Texture Coordinate node)"
+            )
+        if node.from_instancer:
+            raise ConversionError(
+                f"the UV Map node {node.name!r} reads the UV layer of the parent of the instance (from_instancer), "
+                "not the layer the exported OBJ carries"
+            )
+        if node.uv_map and (uv_layers is None or not set(uv_layers) <= {node.uv_map}):
+            if uv_layers is None:
+                carried = "not known to this export"
+            else:
+                carried = ", ".join(repr(name) for name in sorted(uv_layers)) or "no UV layer"
+            raise ConversionError(
+                f"the UV Map node {node.name!r} names the UV layer {node.uv_map!r}. The exported OBJ carries the active "
+                f"render UV layer of each mesh (here: {carried}); Aether samples every map with the coordinates of the "
+                "OBJ, so the map is the same only when that layer is the one the node names. Leave the node's UV map "
+                "empty, or make that layer the active render layer of every mesh that uses the material"
+            )
+        return
+    raise ConversionError(
+        f"{node.bl_idname} {node.name!r} feeds the Vector input of {where}: Aether has no projection for a vector a node "
+        "computes. A texture takes the texture coordinates of the mesh (Texture Coordinate.UV, or a UV Map node naming "
+        "the UV layer the export carries) or, for a box, sphere or tube projection, the object space (Texture Coordinate.Object)"
+    )
+
+
+PROJECTION_APPROXIMATIONS = {
+    "BOX": "projects with 'BOX': Aether's box projection is its own definition - one lookup at the three planar "
+           "coordinates blended with the weights |n| / (|n.x| + |n.y| + |n.z|) - where Cycles samples the three planes "
+           "and blends the colours, switching hard between them at projection_blend = 0 and mirroring u on the sides "
+           "the normal faces away from; the map is exported with projection = 'box', an approximation",
+    "SPHERE": "projects with 'SPHERE': Aether's sphere projection takes the direction from the object origin and puts "
+              "u = 0.5 toward +X, where Cycles remaps the vector from [0, 1] to [-1, 1] first (its centre is the "
+              "object-space point (0.5, 0.5, 0.5)) and puts u = 0.5 toward +Y: the same texel is a quarter turn off; "
+              "the map is exported with projection = 'sphere', an approximation",
+    "TUBE": "projects with 'TUBE': Aether's tube projection takes the direction from the object origin, puts u = 0.5 "
+            "toward +X and spans v = 0 at z = -1, where Cycles remaps the vector from [0, 1] to [-1, 1] first (its "
+            "axis is the object-space line x = y = 0.5), puts u = 0.5 toward +Y and has v = 0 at z = 0: the map is "
+            "exported with projection = 'tube', an approximation",
+}
+
+
+def _texture_sampling(node, uv_layers, flip_v: bool) -> tuple[dict[str, object], list[str]]:
+    """How an Image Texture node samples its image: the `<map>_<key>` sampling metadata of Aether that differs from
+    the defaults (Aether README, Texture metadata), as key -> value without the map, and the approximations among
+    them, one sentence each.
+
+    The projection comes from the node's `projection` and the coordinate system that feeds it; the transform is the
+    chain of Mapping nodes before the node folded with the node's own texture mapping (`compose_transforms`), then
+    converted into the texture coordinates of the exported OBJ (`engine_space_transform`); `extension` is the wrap
+    mode of both axes and `interpolation` the filter. Refused, naming the node: a setting Aether has no key for, a
+    vector from another coordinate system, a transform that is not a triple about the view axis, a transform
+    together with a projection other than Flat, and a `projection_blend` other than 0."""
+
+    settings = _unexported_texture_settings(node)
+    if settings:
+        raise ConversionError(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} sets {', '.join(settings)}: Aether has "
+            "no key for any of them"
+        )
+    projection = node.projection
+    if projection != TEXTURE_PROJECTION and projection not in PROJECTIONS:
+        raise ConversionError(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} projects with {projection!r}: Aether's "
+            "projections are uv, box, sphere and tube, and this one has no equivalent"
+        )
+    if node.extension not in WRAP_MODES:
+        raise ConversionError(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} extends with {node.extension!r}: Aether's "
+            "wrap modes are repeat, clamp, border and mirror, and this one has no equivalent"
+        )
+    if projection != TEXTURE_PROJECTION and node.projection_blend != 0.0:
+        raise ConversionError(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} sets projection_blend = "
+            f"{node.projection_blend:g}: Aether's box projection blends with fixed weights and has no key for the blend"
+        )
+    stages, source = _vector_chain(node)
+    if stages and source is None:
+        raise ConversionError(
+            f"nothing feeds the Vector input of the Mapping node {stages[-1].name!r}: Blender transforms the constant "
+            "(0, 0, 0), not the texture coordinates of the mesh; connect the UV output of a Texture Coordinate node"
+        )
+    _check_vector_source(source, projection, uv_layers, stages)
+    transform = IDENTITY_TRANSFORM
+    for mapping in reversed(stages):  # the node nearest the coordinates is applied first
+        transform = compose_transforms(transform, _mapping_node_transform(mapping), f"the Mapping node {mapping.name!r}")
+    transform = compose_transforms(transform, _own_transform(node), f"the Image Texture node {node.name!r}")
+    if projection != TEXTURE_PROJECTION and not transform.is_identity():
+        raise ConversionError(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} projects with {projection!r} and transforms "
+            "its vector (a Mapping node before it, or its own texture mapping): Blender transforms the vector before it "
+            "projects it and Aether transforms the projected coordinates, so the two agree only for the Flat projection"
+        )
+    engine = engine_space_transform(transform, flip_v)
+    metadata: dict[str, object] = {}
+    if engine.scale != (1.0, 1.0):
+        metadata["uv_scale"] = [engine.scale[0], engine.scale[1]]
+    if engine.rotation != 0.0:
+        metadata["uv_rotation"] = math.degrees(engine.rotation)
+    if engine.translation != (0.0, 0.0):
+        metadata["uv_translation"] = [engine.translation[0], engine.translation[1]]
+    wrap = WRAP_MODES[node.extension]
+    if wrap != "repeat":
+        metadata["wrap_u"] = wrap
+        metadata["wrap_v"] = wrap
+    interpolation = node.interpolation
+    approximations: list[str] = []
+    if interpolation in FILTERS:
+        if interpolation != TEXTURE_INTERPOLATION:
+            metadata["filter"] = FILTERS[interpolation]
+    elif interpolation in CUBIC_FILTERS:
+        metadata["filter"] = "linear"
+        approximations.append(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} interpolates with {interpolation!r}: "
+            "Aether filters linearly or takes the nearest texel and has no cubic filter; the map is exported with "
+            "filter = 'linear', an approximation (a cubic or a smart filter is softer than a bilinear one)"
+        )
+    else:
+        raise ConversionError(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} interpolates with {interpolation!r}: "
+            "Aether's filters are linear and nearest, and this one has no equivalent"
+        )
+    if projection != TEXTURE_PROJECTION:
+        metadata["projection"] = PROJECTIONS[projection]
+        approximations.append(f"the Image Texture node {node.name!r} of image {node.image.name!r} {PROJECTION_APPROXIMATIONS[projection]}")
+    return metadata, approximations
+
+
+def _image_source(node, uv_layers, flip_v: bool) -> _Source:
+    """The image an Image Texture node holds, with how it samples it (`_texture_sampling`): the texture coordinates
+    of the mesh through the Mapping nodes before it and its own texture mapping, as far as that is one transform
+    about the view axis; its projection, wrap mode and filter."""
 
     if node.bl_idname != "ShaderNodeTexImage":
         raise ConversionError(f"{node.bl_idname} has no OpenPBR equivalent: an input can only take an image")
     if node.image is None:
         raise ConversionError("an Image Texture node without an image feeds an OpenPBR input")
-    vector = _upstream(node.inputs["Vector"])
-    if vector is not None and not (vector.node.bl_idname == "ShaderNodeUVMap" and not vector.node.uv_map):
-        raise ConversionError(f"{vector.node.bl_idname} selects the texture coordinates: a texture uses the active render UV layer")
-    settings = _nondefault_texture_settings(node)
-    if settings:
-        raise ConversionError(
-            f"the Image Texture node {node.name!r} of image {node.image.name!r} sets {', '.join(settings)}: Aether samples "
-            "every map with the mesh's single UV set, untransformed, repeating, linear, and the format has no key for a "
-            "transform, a wrap mode, a projection, a filter or an image layer")
-    return _Source(node.image, node)
+    metadata, approximations = _texture_sampling(node, uv_layers, flip_v)
+    return _Source(node.image, node, metadata=metadata, approximations=tuple(approximations))
 
 
 def _colorspace(image) -> str:
@@ -630,7 +986,7 @@ def _tangent_refusal(key: str, node) -> str:
     )
 
 
-def _resolve(socket, key: str, maps: dict, channels: dict, scale_length: float) -> None:
+def _resolve(socket, key: str, maps: dict, channels: dict, scale_length: float, uv_layers, flip_v: bool) -> None:
     """Classify what feeds the OpenPBR input `key`: a map in `maps`, or one image channel in
     `channels` (decided afterwards, when the packed roughness/metalness pair is known)."""
 
@@ -658,7 +1014,7 @@ def _resolve(socket, key: str, maps: dict, channels: dict, scale_length: float) 
             upstream = fed[0].links[0].from_socket
             node = upstream.node
     if node.bl_idname == "ShaderNodeTexImage":
-        source = _image_source(node)
+        source = _image_source(node, uv_layers, flip_v)
         if (upstream.name == "Alpha" and key == "geometry_opacity") or (upstream.name == "Color" and kind == COLOR3):
             maps[f"map_{key}"] = source
         elif upstream.name == "Color" and kind == FLOAT:
@@ -674,7 +1030,7 @@ def _resolve(socket, key: str, maps: dict, channels: dict, scale_length: float) 
             raise ConversionError(f"{key} takes {kind}, not the single channel a Separate Color node outputs")
         if node.mode != "RGB":
             raise ConversionError(f"{key}: a Separate Color node in {node.mode} mode separates no colour channels")
-        source = _image_source(_require_upstream(node.inputs["Color"], f"the Separate Color node feeding {key}").node)
+        source = _image_source(_require_upstream(node.inputs["Color"], f"the Separate Color node feeding {key}").node, uv_layers, flip_v)
         channels[key] = (source, upstream.name, scale)
         return
     if node.bl_idname == "ShaderNodeNormalMap" and key in NORMAL_INPUTS:
@@ -694,8 +1050,8 @@ def _resolve(socket, key: str, maps: dict, channels: dict, scale_length: float) 
         # export already reports that Aether has no displacement. Both positions are accepted.
         # The OpenGL convention is Aether's; the DirectX convention (green pointing down) is exported through a
         # copy of the image with its green channel flipped (`_flipped_file`).
-        source = _image_source(_require_upstream(node.inputs["Color"], f"the Normal Map node feeding {key}").node)
-        maps[f"map_{key}"] = _Source(source.image, node, convention == DIRECTX)
+        source = _image_source(_require_upstream(node.inputs["Color"], f"the Normal Map node feeding {key}").node, uv_layers, flip_v)
+        maps[f"map_{key}"] = _Source(source.image, node, convention == DIRECTX, source.metadata, source.approximations)
         return
     raise ConversionError(f"{key} is driven by {node.bl_idname}, which has no OpenPBR equivalent")
 
@@ -710,6 +1066,12 @@ def _float_maps(channels: dict, maps: dict) -> None:
     packed = (roughness is not None and metalness is not None and roughness[0].image is metalness[0].image
               and roughness[1] == "Green" and metalness[1] == "Blue")
     if packed:
+        if (roughness[0].metadata, roughness[0].approximations) != (metalness[0].metadata, metalness[0].approximations):
+            raise ConversionError(
+                "specular_roughness and base_metalness read one image through two Image Texture nodes that sample it "
+                "differently (a transform, a wrap mode, a filter or a projection): the packed map_orm is written from one "
+                "node, so both nodes have to sample the image alike"
+            )
         maps["map_orm"] = roughness[0]
     for key, (source, channel, _scale) in channels.items():
         if packed and key in ("specular_roughness", "base_metalness"):
@@ -783,17 +1145,31 @@ def _material_state_warnings(material, where: str, ignored_outputs: list[str]) -
 
 
 def export_material(
-    material, scene, texture_dir: Path | None = None, *, copy_textures: bool = True
+    material,
+    scene,
+    texture_dir: Path | None = None,
+    *,
+    copy_textures: bool = True,
+    uv_layers=None,
+    flip_uv_v: bool = True,
 ) -> MaterialExport:
     """One material as the exporter takes it.
 
     Every available input of the OpenPBR node is written out explicitly, in OpenPBR's units. Textures are
     copied under `texture_dir` (their paths are relative to the library beside it) or, with
     `copy_textures=False`, referenced where they are. `scene` supplies the unit scale. A graph without an
-    exact Aether equivalent is `REFUSED` with the message that names the node; nothing is approximated.
+    exact Aether equivalent is `REFUSED` with the message that names the node; what is written although it
+    is not exact - a cubic filter as linear, a box / sphere / tube projection - is listed in `approximations`.
     A normal map the Normal Map node reads in the DirectX convention is copied with its green channel
     flipped into `<stem>_opengl.<ext>` (`TextureExport.conversion`, and a line in `notices`); a copy that
     Blender does not write back exactly is refused with the message that names the image and its format.
+
+    How an Image Texture node samples its image is the map's sampling metadata (`_texture_sampling`). The
+    texture transform is written for the OBJ the exporter writes: with `flip_uv_v` (the operator's default)
+    its V is flipped, and the transform is converted into those coordinates (`engine_space_transform`).
+    `uv_layers` is the set of active render UV layer names of the meshes that use the material - the layer the
+    OBJ carries - so a UV Map node naming it is accepted (None, the default, when the meshes are not known:
+    then only a node that names no layer is).
     """
 
     output, link = _surface_link(material)
@@ -804,7 +1180,6 @@ def export_material(
     node = link.from_node
     where = f"material {material.name!r}"
     result = MaterialExport(EXPORTED, node.name, node.bl_idname)
-    result.description, result.tags = _material_description_and_tags(material)
     result.ignored_outputs = [name for name in OUTPUT_GRAPHS if output.inputs[name].links]
     result.warnings = [
         f"{where}: the {name} output of the material output is linked. Aether has no {OUTPUT_GRAPHS[name]} graph, it is "
@@ -812,6 +1187,7 @@ def export_material(
         for name in result.ignored_outputs
     ]
     result.warnings += _material_state_warnings(material, where, result.ignored_outputs)
+    result.description, result.tags = _material_description_and_tags(material)
     for socket in node.inputs:
         exposing = socket_texture_properties(socket)
         if exposing:
@@ -820,18 +1196,21 @@ def export_material(
                 "attached to the socket itself is not read yet; only the node graph is exported"
             )
     try:
-        result.params, result.textures, result.notices = _parameters(node, scene, texture_dir, copy_textures, where)
+        result.params, result.textures, result.notices, result.approximations = _parameters(
+            node, scene, texture_dir, copy_textures, where, uv_layers, flip_uv_v
+        )
     except ConversionError as error:
         result.status = REFUSED
         result.params = None
         result.textures = []
         result.notices = []
+        result.approximations = []
         result.refused = [str(error)]
     return result
 
 
-def _parameters(node, scene, texture_dir: Path | None, copy_textures: bool, where: str):
-    """The Aether parameter table of the OpenPBR `node` and the maps it wrote."""
+def _parameters(node, scene, texture_dir: Path | None, copy_textures: bool, where: str, uv_layers, flip_v: bool):
+    """The Aether parameter table of the OpenPBR `node`, the maps it wrote, the notices and the approximations."""
 
     scale_length = scene_scale_length(scene)
     params: dict[str, object] = {}
@@ -847,7 +1226,7 @@ def _parameters(node, scene, texture_dir: Path | None, copy_textures: bool, wher
                 raise ConversionError(f"{where}: the Blender socket {socket.identifier!r} is not an OpenPBR input")
             continue
         if socket.links:
-            _resolve(socket, key, maps, channels, scale_length)
+            _resolve(socket, key, maps, channels, scale_length, uv_layers, flip_v)
             continue
         kind = INPUTS[key].kind
         if kind == FLOAT:
@@ -872,35 +1251,44 @@ def _parameters(node, scene, texture_dir: Path | None, copy_textures: bool, wher
             )
     textures: list[TextureExport] = []
     notices: list[str] = []
+    approximations: list[str] = []
     for map_key in sorted(maps):
         source = maps[map_key]
         path, conversion = _texture_file(source, texture_dir, copy_textures, map_key, where)
         params[map_key] = path
         params[f"{map_key}_colorspace"] = colorspaces[map_key]
-        textures.append(TextureExport(map_key, source.image.name, _image_origin(source.image), path, colorspaces[map_key], conversion))
+        # The sampling metadata in the format's order, only what differs from the defaults.
+        params.update({f"{map_key}_{key}": value for key, value in source.metadata.items()})
+        textures.append(TextureExport(map_key, source.image.name, _image_origin(source.image), path, colorspaces[map_key], conversion, dict(source.metadata), list(source.approximations)))
         if conversion is not None:
             # One console line per converted image (the exporter prints the notices).
             notices.append(
                 f"{where}: {map_key}: the image {source.image.name!r} is read in the DirectX convention by the Normal Map "
                 f"node {source.node.name!r}; its green channel was flipped into {path}, the OpenGL convention Aether reads"
             )
+        for sentence in source.approximations:
+            # One console line per approximate map (the exporter prints the approximations).
+            approximations.append(f"{where}: {map_key}: approximation: {sentence}")
     if "map_emission_luminance" in maps:
         # Aether: the luminance of a mapped emitter is the material's scale times the map. A linked
         # socket has no value of its own in Blender: the scale is the constant of the Multiply node
         # the input may pass through, or one.
         params["emission_luminance"] = channels["emission_luminance"][2]
     validate_parameters(params, where)
-    return params, textures, notices
+    return params, textures, notices, approximations
 
 
-def material_parameters(material, scene, texture_dir: Path | None = None, *, copy_textures: bool = True) -> dict | None:
+def material_parameters(
+    material, scene, texture_dir: Path | None = None, *, copy_textures: bool = True, uv_layers=None, flip_uv_v: bool = True
+) -> dict | None:
     """The Aether parameter table of `material`, or None when its surface is not an OpenPBR node.
 
-    A graph without an exact Aether equivalent raises the refusal. The warnings of the export (material settings
-    Aether cannot represent, ignored outputs) come from `export_material`, which the exporter uses.
+    A graph without an exact Aether equivalent raises the refusal. The warnings and the approximations of the
+    export (material settings Aether cannot represent, ignored outputs) come from `export_material`, which the
+    exporter uses. `uv_layers` and `flip_uv_v` as in `export_material`.
     """
 
-    result = export_material(material, scene, texture_dir, copy_textures=copy_textures)
+    result = export_material(material, scene, texture_dir, copy_textures=copy_textures, uv_layers=uv_layers, flip_uv_v=flip_uv_v)
     if result.status == SKIPPED:
         return None
     if result.status == REFUSED:
@@ -908,35 +1296,84 @@ def material_parameters(material, scene, texture_dir: Path | None = None, *, cop
     return dict(result.params)
 
 
+BLENDER_WRAP = {token: blender for blender, token in WRAP_MODES.items()}
+BLENDER_FILTER = {"linear": TEXTURE_INTERPOLATION, "nearest": "Closest"}
+
+
+def _blender_sampling(map_key: str, params: Mapping[str, object]) -> tuple[str, str, UvTransform]:
+    """How an Image Texture node in Blender samples the map `map_key` of an Aether table to show what Aether renders:
+    its extension, its interpolation and its transform in Blender's UV space, from the map's `_wrap_u` / `_wrap_v`,
+    `_filter` and `_uv_*` keys (the defaults where the table has none). A projection other than `uv` cannot be shown -
+    Blender's Image Texture node projects differently - and two wrap modes cannot either, Blender having one extension
+    for both axes; both are refused, naming the key."""
+
+    wrap_u = params.get(f"{map_key}_wrap_u", "repeat")
+    wrap_v = params.get(f"{map_key}_wrap_v", "repeat")
+    if wrap_u != wrap_v:
+        raise ConversionError(
+            f"{map_key}: wrap_u = {wrap_u!r} and wrap_v = {wrap_v!r}: Blender's Image Texture node has one extension for "
+            "both axes, so the map cannot be shown with two wrap modes"
+        )
+    projection = params.get(f"{map_key}_projection", "uv")
+    if projection != "uv":
+        raise ConversionError(
+            f"{map_key}_projection = {projection!r}: Aether's box, sphere and tube projections are Aether's definitions "
+            "and Blender's Image Texture node projects differently, so the map cannot be shown as Aether samples it"
+        )
+    transform = UvTransform(
+        tuple(float(value) for value in params.get(f"{map_key}_uv_scale", (1.0, 1.0))),
+        math.radians(float(params.get(f"{map_key}_uv_rotation", 0.0))),
+        tuple(float(value) for value in params.get(f"{map_key}_uv_translation", (0.0, 0.0))),
+    )
+    return BLENDER_WRAP[wrap_u], BLENDER_FILTER[params.get(f"{map_key}_filter", "linear")], engine_space_transform(transform)
+
+
 def build_node(tree, params: Mapping[str, object], base_dir: Path, *, scale_length: float = 1.0, flip_v: bool = True):
     """Create an OpenPBR Surface node in `tree` from an Aether parameter table and return it.
 
-    Textures load from `base_dir`; a map's colour space is its `_colorspace`. Aether numbers the rows
-    of an image from `v = 0` and Blender from `v = 1`. With `flip_v` (the default) every image is read
-    through a Mapping node that flips V, which is right for a mesh imported from an Aether OBJ as it
-    is. A mesh this add-on exported to Aether already carries the flipped V (`flip_uv_v`), and such a
-    graph is what `material_parameters` reads back; for it pass `flip_v=False`, because a graph that
-    selects other texture coordinates has no Aether equivalent and is refused.
+    Textures load from `base_dir`; a map's colour space is its `_colorspace`, and its sampling metadata is shown:
+    the wrap mode and the filter on the Image Texture node, the UV transform through a Mapping node in Blender's UV
+    space (`_blender_sampling`, the inverse of the export's conversion). Aether numbers the rows of an image from
+    `v = 0` and Blender from `v = 1`. With `flip_v` (the default) every image is read through a Mapping node that
+    flips V after the transform, which is right for a mesh imported from an Aether OBJ as it is. A mesh this add-on
+    exported to Aether already carries the flipped V (`flip_uv_v`); for it pass `flip_v=False`. Such a graph is what
+    `material_parameters` reads back. A projection other than `uv` is refused: Blender's node projects differently.
     """
 
     validate_parameters(params, "material")
     node = tree.nodes.new(SURFACE_NODE)
-    vector = None
-    if flip_v:
-        coordinates = tree.nodes.new("ShaderNodeTexCoord")
-        flip = tree.nodes.new("ShaderNodeMapping")
-        flip.vector_type = "POINT"
-        flip.inputs["Location"].default_value = (0.0, 1.0, 0.0)
-        flip.inputs["Scale"].default_value = (1.0, -1.0, 1.0)
-        tree.links.new(coordinates.outputs["UV"], flip.inputs["Vector"])
-        vector = flip.outputs["Vector"]
+    coordinates = None  # the Texture Coordinate node, made when a vector is needed
 
-    def image_node(path: str, colorspace: str):
+    def mapping_node(transform: UvTransform):
+        mapping = tree.nodes.new(MAPPING_NODE)
+        mapping.vector_type = "POINT"
+        mapping.inputs["Location"].default_value = (transform.translation[0], transform.translation[1], 0.0)
+        mapping.inputs["Rotation"].default_value = (0.0, 0.0, transform.rotation)
+        mapping.inputs["Scale"].default_value = (transform.scale[0], transform.scale[1], 1.0)
+        return mapping
+
+    def image_node(path: str, colorspace: str, map_key: str):
+        nonlocal coordinates
         image = bpy.data.images.load(str(Path(base_dir) / path), check_existing=True)
         image.colorspace_settings.name = _BLENDER_NAME_OF[colorspace]
         texture = tree.nodes.new("ShaderNodeTexImage")
         texture.image = image
-        texture.extension = "REPEAT"
+        extension, interpolation, transform = _blender_sampling(map_key, params)
+        texture.extension = extension
+        texture.interpolation = interpolation
+        vector = None  # the socket that feeds the image's Vector: None leaves the mesh's UV as it is
+        if not transform.is_identity() or flip_v:
+            if coordinates is None:
+                coordinates = tree.nodes.new(TEX_COORD_NODE)
+            vector = coordinates.outputs["UV"]
+        if not transform.is_identity():
+            transform_node = mapping_node(transform)
+            tree.links.new(vector, transform_node.inputs["Vector"])
+            vector = transform_node.outputs["Vector"]
+        if flip_v:
+            flip = mapping_node(UvTransform((1.0, -1.0), 0.0, (0.0, 1.0)))
+            tree.links.new(vector, flip.inputs["Vector"])
+            vector = flip.outputs["Vector"]
         if vector is not None:
             tree.links.new(vector, texture.inputs["Vector"])
         return texture
@@ -947,8 +1384,8 @@ def build_node(tree, params: Mapping[str, object], base_dir: Path, *, scale_leng
         return separate
 
     for key, value in params.items():
-        if key.endswith("_colorspace"):
-            continue
+        if key.endswith("_colorspace") or texture_metadata_of(key) is not None or key in (DESCRIPTION, TAGS):
+            continue  # a map's metadata is read with the map (`image_node`); description and tags are not inputs
         if key.startswith("map_"):
             name = key[len("map_"):]
             if name in TANGENT_INPUTS:
@@ -959,7 +1396,7 @@ def build_node(tree, params: Mapping[str, object], base_dir: Path, *, scale_leng
                     f"scene units; the graph is exact only when one scene unit is one {INPUTS[name].unit} "
                     f"(scale_length is {scale_length:g} m)"
                 )
-            texture = image_node(str(value), str(params.get(f"{key}_colorspace", "data")))
+            texture = image_node(str(value), str(params.get(f"{key}_colorspace", "data")), key)
             if name == "orm":
                 separate = channels_of(texture)
                 tree.links.new(separate.outputs["Green"], node.inputs[socket_name("specular_roughness")])

@@ -86,14 +86,15 @@ directory of the chosen scene file:
 2. `<name>.camera.toml` — a camera preset, when "Include Camera" is on and the scene has a camera.
    The scene references it from `[camera]`.
 3. One OBJ file per unique mesh, next to the scene.
-4. `<name>.materials.toml` and a `textures/` folder — the materials of the exported meshes whose
-   surface is Blender's OpenPBR Surface node, when "Export OpenPBR Materials" is on. The folder holds
-   the textures as copies and, for a normal map in the DirectX convention, the OpenGL-convention copy
-   `<stem>_opengl.<ext>` the library references ([DirectX normal maps](#directx-normal-maps)).
-5. `<name>.materials.report.json` — what the export found about every material it looked at: which it
-   exported, with which maps and which of them it converted, which it refused and why, which it
-   skipped, and what it had to warn about ([OpenPBR materials](#openpbr-materials)).
-
+4. `<name>.materials.toml` and a `textures/` folder - the materials of the exported meshes whose
+   surface is Blender's OpenPBR Surface node, when "Export OpenPBR Materials" is on, with each map's
+   sampling metadata (UV transform, wrap, filter, projection). The folder holds the textures as copies
+   and, for a normal map in the DirectX convention, the OpenGL-convention copy `<stem>_opengl.<ext>` the
+   library references ([DirectX normal maps](#directx-normal-maps)).
+5. `<name>.materials.report.json` - what the export found about every material it looked at: which it
+   exported, with which maps, how each of them samples its image, which of them it converted or wrote as
+   an approximation, which it refused and why, which it skipped, and what it had to warn about
+   ([OpenPBR materials](#openpbr-materials)).
 A material whose surface is another shader (Principled BSDF, a node group, ...) is never converted:
 it is not OpenPBR and may hold arbitrary node graphs. The exporter writes its *name*, and the
 material itself is authored in TOML: by hand, with the MaterialX converter, or by giving the
@@ -117,14 +118,14 @@ blender --background --python-expr "import sys; sys.path.append('tools'); \
 | Option | Default | Effect |
 |--------|---------|--------|
 | `selected_only` | off | Export only the selected objects |
-| `flip_uv_v` | on | Convert Blender/USD bottom-left UVs to Aether's first-image-row-at-`v=0` convention; off preserves legacy Blender OBJ UVs |
+| `flip_uv_v` | on | Convert Blender/USD bottom-left UVs to Aether's first-image-row-at-`v=0` convention; off preserves legacy Blender OBJ UVs. The texture transforms of the exported materials are written for the coordinates this option produces ([the V flip](#image-texture-nodes)) |
 | `include_camera` | on | Write the camera preset |
 | `include_lights` | on | Write a `[[light]]` per light object that Aether can carry; unsupported lights are reported in the warnings |
 | `light_luminous_efficacy` | 1.0 | Lumens per radiant watt for every light; 1.0 writes Blender's numbers as the photometric values |
 | `area_light_size` | `world` | `world`: data size × object world scale (what Blender's renderer draws); `data`: the size property unscaled |
 | `source_meters_per_unit` | 1.0 | Unit conversion applied to the content's transforms (a USD stage's `metersPerUnit`); the power of point, spot and Normalize-on area lights is multiplied by its square |
 | `material_libraries` | empty | Comma-separated material-library files to reference |
-| `export_materials` | on | Write `<name>.materials.toml` from the materials whose surface is Blender's OpenPBR node, copy their textures to `textures/` (a normal map in the DirectX convention as the flipped `<stem>_opengl.<ext>`, exact or refused), and write `<name>.materials.report.json` with the status, maps, conversions, warnings and refusals of every material looked at |
+| `export_materials` | on | Write `<name>.materials.toml` from the materials whose surface is Blender's OpenPBR node, with each map's sampling metadata, copy their textures to `textures/` (a normal map in the DirectX convention as the flipped `<stem>_opengl.<ext>`, exact or refused), and write `<name>.materials.report.json` with the status, maps, their sampling metadata, conversions, approximations, warnings and refusals of every material looked at |
 | `bake_opacity_micromaps` | off | Bake opacity micromaps with `tools/omm_bake.py` for groups whose resolved material has `map_geometry_opacity` and write `opacity_micromaps` into `[[mesh]]`. Exports material-group `g` lines so each group has its own `g.name`; scenes using them require `VK_KHR_opacity_micromap`. Opacity textures must be 8-bit non-indexed PNGs (other formats are skipped with a warning) |
 | `bake_opacity_micromap_level` | 2 | Subdivision level for `bake_opacity_micromaps` (`0` to `6`) |
 | `render_reference` | `presets/preview.render.toml` | Render preset the scene references |
@@ -183,7 +184,11 @@ blocks; the parser compounds the node graph into its flat instance list itself.
 - Nodes are written parents first. The parser resolves parents by id regardless of the file order.
 
 The OBJ export writes local geometry (the object's world transform is cleared for the export, then
-restored), applies modifiers and triangulates, matching the importer's triangles-only rule.
+restored), applies modifiers and triangulates, matching the importer's triangles-only rule. It carries
+the UV layer Blender renders with, the active render one: Blender's own OBJ exporter writes the active
+layer instead (measured on 5.4.0 Alpha), so the exporter makes the active render layer the active one for
+the export and restores the selection afterwards. A mesh whose active and active render layers are the
+same, the usual case, is written as before.
 
 ### Material bindings
 
@@ -235,19 +240,88 @@ What is exact, and is therefore exported:
 - a float input from the Red output of a Separate Color node fed by an image;
 - `emission_luminance` from that Red output directly, or through one Multiply node with a
   constant: the map times the material's scale;
-- `specular_roughness` from Green and `base_metalness` from Blue of one image: the packed `map_orm`.
+- `specular_roughness` from Green and `base_metalness` from Blue of one image: the packed `map_orm`
+  (the two Image Texture nodes have to sample the image alike).
 
-**Image Texture nodes.** Aether samples every map one way: the mesh's single UV set, no transform, a
-REPEAT wrap, a linear filter, the first layer of the file. So an Image Texture node has to be at the
-defaults a new node has in 5.4.0 Alpha. Refused, naming the node, the image and the setting:
-`texture_mapping` (translation, rotation, scale, vector type, mapping and its axes, clamp),
-`projection` other than Flat, `extension` other than Repeat, `interpolation` other than Linear,
-`color_mapping` (ramp, brightness/contrast/saturation, blend), and an `image_user` that names a
-`layer_name` or `pass_name` of a multilayer image. Not read, because a still image is loaded by its
-literal file name whatever they say (measured on 5.4.0 Alpha: a `FILE` image whose path holds `####`
-does not resolve a frame): the image user's frame, offset, cyclic and auto-refresh settings —
-sequences and movies are refused as sources anyway. A `Vector` input fed by anything but an unnamed
-UV Map node is refused as well: it selects other coordinates.
+#### Image Texture nodes
+
+How an Image Texture node samples its image is the sampling metadata of its map in the format
+([Texture metadata](../README.md#texture-metadata)): the keys `<map>_uv_scale`, `<map>_uv_rotation`,
+`<map>_uv_translation`, `<map>_wrap_u`, `<map>_wrap_v`, `<map>_filter` and `<map>_projection`, written
+after the map and its color space - only those that differ from the defaults, so a node at its defaults
+writes none and its library is unchanged.
+
+**Transform.** The node's own `texture_mapping` (translation, rotation, scale) and the Mapping nodes
+before it (type Point, constant Location, Rotation and Scale; reroutes are followed; a muted node is the
+identity) are folded into one `uv_scale` / `uv_rotation` / `uv_translation` triple. Blender applies the
+Mapping node nearest the coordinates first and the node's own mapping last, each one as
+`p' = translation + Rot(rotation) * (scale * p)` - the scale per axis, then the rotation about the view
+axis, counter-clockwise, then the translation (read from Blender's source: Cycles' `svm_mapping` and
+`TextureMapping::compute_transform`, EEVEE's `mapping_point` and the matrix of
+`BKE_texture_mapping_init`; Blender 5.4 has no CPU path that evaluates a shader node, so a render-free
+probe cannot measure it). Two stages fold exactly when the later one scales uniformly or the earlier one
+does not rotate; any other non-uniform scale after a rotation shears the coordinates, which the triple
+cannot hold, and is refused naming the rotation and the scale. A rotation about X or Y is refused too
+(Aether rotates about the view axis alone); the z of a scale or translation never reaches a flat lookup
+and is not exported.
+
+**The V flip.** The exporter flips `v = 1 - v` when it writes the OBJ (`flip_uv_v`), and the engine
+samples the first image row at `v = 0` where Blender samples it at `v = 1`: the texel Blender looks up
+at `q` is `q' = (q.x, 1 - q.y)` in the OBJ's coordinates. A transform authored in Blender's UV space is
+therefore converted into the OBJ's coordinates - the Blender transform conjugated by the flip - which is,
+for the Blender transform scale `(sx, sy)`, rotation `theta`, translation `(tx, ty)`:
+
+```text
+uv_scale        = [sx, sy]
+uv_rotation     = -theta                                  (degrees)
+uv_translation  = [tx - sy * sin(theta), 1 - ty - sy * cos(theta)]
+```
+
+A rotation about the origin thus becomes a rotation about the flipped origin plus a translation. With
+`flip_uv_v` off the OBJ keeps Blender's V and the transform is written unchanged. The conversion is its
+own inverse (`build_node` uses it the other way round). The test script proves it point for point with
+`mathutils` - Blender's own Euler and matrix code - as the oracle for Blender's side: for ten transforms
+on a grid of 81 UV coordinates, Blender's lookup and Aether's formula on the flipped coordinate land on
+the same texel within 1e-6, the rotation left unconverted does not, and a folded pair of stages equals
+the two stages applied in turn.
+
+**Wrap and filter.** `extension` is written to both `wrap_u` and `wrap_v` (this build has one extension
+for both axes, measured on its RNA): REPEAT is `repeat`, the default, no key; EXTEND is `clamp`; CLIP is
+`border`; MIRROR is `mirror`. `interpolation` Linear is `linear`, the default, no key; Closest is
+`nearest`. **Two approximations, said so:** Cubic and Smart are exported as `filter = "linear"` - Aether
+has a bilinear and a nearest filter and no cubic one - and reported as an approximation on the console
+(`Aether export: material '<name>': <map>: approximation: the Image Texture node ... interpolates with
+'Cubic' ...`) and in the report (`approximations` on the texture and on the material).
+
+**Projection.** `projection` Flat with the vector from `Texture Coordinate.UV` - or from a UV Map node
+that names no layer, or names the active render layer of every mesh that uses the material, which is the
+layer the OBJ carries - is the `uv` projection, the default: no key. Box, Sphere and Tube with the vector
+from `Texture Coordinate.Object` are `box`, `sphere` and `tube`: Aether evaluates them in the object
+space of the instance, in its Y-up axes - Blender `(x, y, z)` is Aether `(x, z, -y)`, the conversion the
+mesh export makes too - and the exporter converts nothing, because the engine evaluates in object space.
+These three are **approximations, said so** on the console and in the report: Aether's projections are
+its own definitions (Aether README, [Texture metadata](../README.md#texture-metadata)), not Cycles'.
+Box is one lookup at the three planar coordinates blended with the weights `|n| / (|n.x| + |n.y| + |n.z|)`,
+where Cycles samples the three planes and blends the colors, switching hard between them at the default
+`projection_blend` of 0 and mirroring u on the sides the normal faces away from. Sphere and tube take
+the direction from the object origin and put `u = 0.5` toward +X, where Cycles remaps the vector from
+[0, 1] to [-1, 1] first (its center is the object-space point `(0.5, 0.5, 0.5)`), puts `u = 0.5` toward
++Y and, for the tube, has `v = 0` at `z = 0`.
+
+**Refused, naming the node, the image and the setting:** a transform that is not a triple about the view
+axis (a Mapping node of another type, one that takes its Location, Rotation or Scale from the graph or
+has nothing at its Vector input, a rotation about X or Y, a non-uniform scale after a rotation); a
+transform together with a box, sphere or tube projection (Blender transforms the vector before it
+projects it, Aether the projected coordinates); a `projection_blend` other than 0; the parts of
+`texture_mapping` Aether has no key for - its vector type, projection, axes and clamp; `color_mapping`
+(ramp, brightness/contrast/saturation, blend); an `image_user` that names a `layer_name` or `pass_name`
+of a multilayer image; a vector from any other source - another output of Texture Coordinate (Generated,
+Normal, Camera, Window, Reflection, or Object on a flat projection), a Texture Coordinate node bound to
+another object or reading the instancer's parent, a node that computes a vector, a UV Map node naming a
+layer the OBJ does not carry (it names the layer and the one carried). Not read, because a still image
+is loaded by its literal file name whatever they say (measured on 5.4.0 Alpha: a `FILE` image whose
+path holds `####` does not resolve a frame): the image user's frame, offset, cyclic and auto-refresh
+settings - sequences and movies are refused as sources anyway.
 
 **Color spaces.** Aether reads every map but those of the color inputs as raw numbers (`data`, the
 shared table's `default_colorspace`); `map_orm` is data too. Such a data map must come from an image
@@ -261,12 +335,14 @@ the map in OpenPBR's unit. Such a map is exported only from a scene whose unit i
 (a centimeter scene for the two distances); otherwise it is refused, naming the scene's unit scale.
 
 Anything else stops the export before the scene and the library are written: the error names every
-material and the node that has no exact equivalent - a Mapping node or a second UV map that selects
-other coordinates, a color plugged straight into a float socket (Blender takes its luminance, an
-Aether map reads the red channel), a channel other than red, a math node, a Normal Map strength other
-than 1 or a Normal Map node in another space, a DirectX normal map Blender's writer does not write
-back exactly (a 16-bit PNG in 5.4.0 Alpha, [DirectX normal maps](#directx-normal-maps)), a map of
-`geometry_thin_walled`. Nothing is approximated. Textures that materials before the refusing one had
+material and the node that has no exact equivalent - a vector from another coordinate system, a texture
+transform that is not a triple about the view axis, a color plugged straight into a float socket (Blender
+takes its luminance, an Aether map reads the red channel), a channel other than red, a math node, a Normal
+Map strength other than 1 or a Normal Map node in another space, a DirectX normal map Blender's writer
+does not write back exactly (a 16-bit PNG in 5.4.0 Alpha, [DirectX normal maps](#directx-normal-maps)),
+a map of `geometry_thin_walled`. Nothing is approximated silently: what is written although it is not
+exact - a cubic filter as linear, a box, sphere or tube projection - is reported
+([Image Texture nodes](#image-texture-nodes)). Textures that materials before the refusing one had
 already copied stay in `textures/`.
 
 **Tangent maps are a known limitation.** Blender's `Geometry Tangent` and `Geometry Coat Tangent` are
@@ -286,9 +362,12 @@ than Bump together with a linked Displacement output; `use_thickness_from_shadow
 output of the Material Output is a warning too (Aether has no such graph) and is listed under
 `ignored_outputs`.
 
-**Description and tags.** A material's custom property `description` (string) becomes the `description`
-of its material table; `tags` (a comma-separated string or a list) is listed in the report only - the
-format has no tags key.
+**Description and tags.** A material's custom properties `description` (string) and `tags` (a
+comma-separated string or a list) become the `description` and `tags` of its material table, at its head,
+and are listed in the report. The library is written by the shared writer
+(`scene_to_aether.openpbr.write_material_library`), which validates every table including these two keys;
+the exporter has no writer of its own, and the test pins the operator's file byte for byte to the shared
+writer's.
 
 **Used slots and reroutes.** Only the slots that faces use are inspected and exported, read from the
 evaluated mesh the OBJ is written from and through the object (an object-linked slot counts with its
@@ -307,7 +386,7 @@ the same name next to its own library; this one is the Blender exporter's, with 
 ```json
 {
   "blender": "5.4.0 Alpha (c90c5498ec8d)",
-  "generator": "blender_to_aether/1.7.0",
+  "generator": "blender_to_aether/1.8.0",
   "library": null,
   "material_model": "OpenPBR Surface 1.1.2",
   "materials": [
@@ -323,9 +402,20 @@ the same name next to its own library; this one is the Blender exporter's, with 
       ],
       "textures": [
         {
+          "approximations": [
+            "the Image Texture node 'Image Texture' of image 'albedo.png' interpolates with 'Cubic': Aether filters linearly or takes the nearest texel and has no cubic filter; the map is exported with filter = 'linear', an approximation (a cubic or a smart filter is softer than a bilinear one)"
+          ],
           "colorspace": "data",
           "image": "albedo.png",
           "map": "map_base_color",
+          "metadata": {
+            "filter": "linear",
+            "uv_rotation": -90.00000250447816,
+            "uv_translation": [
+              -0.999999999999999,
+              1.00000004371139
+            ]
+          },
           "path": "textures/albedo.png",
           "source": "C:/scene/src/albedo.png"
         },
@@ -354,7 +444,7 @@ the same name next to its own library; this one is the Blender exporter's, with 
       "node": "OpenPBR BSDF",
       "node_type": "ShaderNodeBsdfOpenPBR",
       "refused": [
-        "ShaderNodeMapping selects the texture coordinates: a texture uses the active render UV layer"
+        "the Mapping node 'Mapping' rotates by (0.5235987901687622, 0, 0) radians: Aether rotates the texture coordinates about the view axis alone"
       ],
       "status": "refused"
     }
@@ -369,16 +459,23 @@ the same name next to its own library; this one is the Blender exporter's, with 
 lists its `textures` - the `map` key, the Blender `image`, its `source` file (or `packed` /
 `generated`), the `path` written and the color space; a texture whose written file is not the image's
 own carries its `conversion` with the `source`, the `target` and the `reason` (the OpenGL-convention
-copy of a DirectX normal map, [above](#directx-normal-maps)); `warnings`, `ignored_outputs`,
-`description` and `tags` are present when there are any. `library` names the library only when it was
-written.
+copy of a DirectX normal map, [above](#directx-normal-maps)); one whose node sets a sampling key carries
+its `metadata` - the same `<map>_` keys the library holds, without the map, in the library's order
+([Image Texture nodes](#image-texture-nodes)) - and, when one of them is not exact, its `approximations`,
+one sentence each, which are the material's console lines of that export without their
+`material '<name>': <map>: approximation:` head; `warnings`, `ignored_outputs`, `description` and `tags`
+are present when there are any. `library` names the library only when it was written.
 
-`build_node` is the other direction, for tools that show an Aether material in Blender: it builds
-the node and its textures from a parameter table. Aether numbers the rows of an image from `v = 0`
-and Blender from `v = 1`; the default `flip_v=True` flips V through a Mapping node, which is right
-for a mesh imported from an Aether OBJ as it is. A tangent map (`map_geometry_tangent`,
+`build_node` is the other direction, for tools that show an Aether material in Blender: it builds the
+node and its textures from a parameter table, with each map's sampling metadata - the wrap mode and the
+filter on the Image Texture node, the UV transform through a Mapping node in Blender's UV space (the
+inverse of the export's conversion). Aether numbers the rows of an image from `v = 0` and Blender from
+`v = 1`; the default `flip_v=True` flips V through a Mapping node after the transform, which is right
+for a mesh imported from an Aether OBJ as it is; `flip_v=False` is for a mesh this add-on exported, whose
+OBJ already carries the flipped V. A projection other than `uv` cannot be shown - Aether's box, sphere
+and tube are its own definitions - and two wrap modes cannot either, Blender having one extension for
+both axes; both are refused, naming the key. A tangent map (`map_geometry_tangent`,
 `map_geometry_coat_tangent`) has no counterpart in the node and is refused.
-
 #### DirectX normal maps
 
 Aether and Harmonia read a tangent-space normal map in the OpenGL convention, with the green channel
@@ -1313,20 +1410,36 @@ explicit OpenPBR default library; it also checks that the materials report is wr
 material was looked at and names a non-OpenPBR material as `skipped-non-openpbr`.
 
 The OpenPBR material script needs Blender 5.4 Alpha or newer (never 5.3 or earlier) and runs no render. Its oracles are the
-specification and the node itself: every available socket of the node is an OpenPBR 1.1.2 input of
-the right kind and default; the capability probe finds no factor sub-socket in this build and is
-checked against a socket that exposes one; a parameter table built with the node and exported again
-is the same table; 2 cm and 0.35 um are the same physical lengths in a meter scene and in a
-centimeter scene; 35 node graphs that are not exact are refused, each refusal naming its node (the
-graph shapes, 16 Image Texture settings, a Normal Map node on a named UV layer, sRGB and
-linear-color images on data maps, maps of lengths, tangents), and a DirectX normal map referenced in
-place is refused because there is nowhere to write the flipped file; Blender material settings and
-linked Volume/Displacement/Thickness outputs are warnings that name the material; and through the
-real operator, the library is written with a material's `description`, its textures copied and
-referenced by the scene, the report lists every material with its status and maps and is the same for
-the same scene, an OpenPBR node is found behind reroutes, only the slots faces use are inspected,
-nothing is written when the option is off, an inexact graph on a used slot cancels the export before
-the scene and the library are written, leaving a report that holds the refusal. A Normal Map node in
+specification, the node itself and `mathutils`: every available socket of the node is an OpenPBR 1.1.2
+input of the right kind and default; the capability probe finds no factor sub-socket in this build and
+is checked against a socket that exposes one; a parameter table built with the node and exported again
+is the same table, including a map's UV transform, wrap and filter; 2 cm and 0.35 um are the same
+physical lengths in a meter scene and in a centimeter scene; the V-flip conversion of a texture
+transform lands on the same texel as Blender's lookup for ten transforms on a grid of UV points, with
+`mathutils` as the oracle and the unconverted rotation as the negative control, and the fold of a
+Mapping node and the node's own texture mapping equals the two stages; 22 sampling settings of an
+Image Texture node are exported with the keys the format defines (the node's own transform, a Mapping
+node, both foldable, two Mapping nodes, a muted node, reroutes, the four wrap modes, the four filters,
+the three projections), 38 graphs are refused for what they set on a texture, each refusal naming its
+node and the setting (a rotation before a non-uniform scale, a Mapping node of another type or with a
+linked or missing input, a rotation about X or Y, the parts of a texture mapping the format has no key
+for, a transform together with a projection, a blend, a vector from another coordinate system, a UV
+Map node naming a layer the export does not carry), and 58 graphs in all are refused, each naming its
+node; every one of the 22 exported and the 38 refused settings is then exported through the real
+operator, where the library keys, the report's `metadata` and `approximations` per texture and the
+console lines agree and the library is the shared writer's file byte for byte; a node at its defaults
+writes no metadata key; the OBJ carries the active render UV layer and a UV Map node naming it exports;
+a DirectX normal map referenced in place is refused because there is nowhere to write the flipped
+file; Blender material settings and linked Volume/Displacement/Thickness outputs are warnings that
+name the material; and through the real operator, the library is written with a material's
+`description` and `tags`, its textures copied and referenced by the scene, the report lists every
+material with its status and maps and is the same for the same scene, an OpenPBR node is found behind
+reroutes, only the slots faces use are inspected, nothing is written when the option is off, an
+inexact graph on a used slot cancels the export before the scene and the library are written, leaving
+a report that holds the refusal. With `AETHER_FAIL_BEFORE=1` the script records a failed check and
+goes on, and exits 1 listing them: against the exporter before the sampling metadata it lists 320
+failed checks in 118 sections, every new item with that exporter's own refusal, and against this one
+none. A Normal Map node in
 the DirectX convention is judged without Blender: the script writes its own PNG (zlib) and EXR files,
 exports, decodes the converted `textures/<stem>_opengl.<ext>` with its own readers and compares every
 pixel - an 8-bit PNG (`G == 255 - G0`), a 32-bit float EXR and a half-float EXR (`G == 1 - G0` within
