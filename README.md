@@ -30,10 +30,10 @@ evaluates animation, skinning and morph targets on the CPU.
 
 ## The repository family
 
-Aether is one of five repositories that together form a rendering engine: slang-math (the math
-library), Aether (this repository: the file-format library with scenes, materials, cameras,
-presets in TOML and the asset loaders), Harmonia (the shared Vulkan library: application host,
-scene loading, shaders, estimators, tools), Theia (the real-time renderer) and Hyperion (the
+Aether is one of the five repositories of the family; together they are the engine: slang-math (the
+header-only math library), Aether (this repository: the file-format library with scenes, materials,
+cameras, presets in TOML and the asset loaders), Harmonia (the shared Vulkan library: application
+host, scene loading, shaders, estimators, tools), Theia (the real-time renderer) and Hyperion (the
 offline path tracer, the reference renderer). Dependencies point one way:
 slang-math → Aether → Harmonia → Theia and Hyperion. Aether depends on slang-math only and never
 references a renderer. Code that needs to know about a renderer, such as the render-comparison
@@ -62,7 +62,7 @@ fetched at tag `v1.15.2` (`tests/CMakeLists.txt`).
 
 Aether turns text files into plain CPU structs. It has no Vulkan, no GPU and no renderer
 dependency. Consumers (Harmonia and through it the renderers) load the referenced files, convert
-colours, upload geometry and build acceleration structures.
+colors, upload geometry and build acceleration structures.
 
 | Input | Parser | Result |
 |-------|--------|--------|
@@ -80,7 +80,7 @@ loader is a diagram in [ARCHITECTURE.md, The loading pipeline](ARCHITECTURE.md#t
 ## Design choices
 
 - Geometry stays in OBJ, the one part that needs a compact vertex and index container. Everything
-  else (scene, camera, render settings, tonemapping, materials, presets) is TOML, so files are
+  else (scene, camera, render settings, tone mapping, materials, presets) is TOML, so files are
   small, single-purpose and easy to edit by hand. Geometry is returned in object space; world
   placement lives in the scene file.
 - TOML was chosen as the best compromise between readability, comments and compactness. Compared
@@ -92,7 +92,7 @@ loader is a diagram in [ARCHITECTURE.md, The loading pipeline](ARCHITECTURE.md#t
   MaterialX; when a parameter is added or named, OpenPBR and MaterialX are followed rather than a
   renderer-specific convention.
 - Composition is lightweight: a scene references preset files for render settings, the camera and
-  tonemapping and overrides single keys inline.
+  tone mapping and overrides single keys inline.
 - glTF is a delivery format with binary buffers built for engines to load; its core material is
   metallic-roughness and OpenPBR is only partly reachable through extensions. OpenUSD is a
   composition and interchange system that is far more than a small renderer needs. Aether takes one
@@ -277,13 +277,18 @@ Continuous integration runs three jobs on every push and pull request:
 
 | Job | Runner | Content |
 |-----|--------|---------|
-| lint | ubuntu-latest | clang-format (pinned to 22.1.3), cppcheck, ruff, bandit, actionlint and yamllint |
+| lint | ubuntu-latest | clang-format (pinned to 22.1.3), cppcheck, ruff, bandit, the vcpkg advisory gate, the architecture and documentation gates, the Mermaid gate, actionlint and yamllint |
 | build | windows-latest and ubuntu-26.04 | Configure, build and run the unit tests with clang-cl and g++ |
 | coverage | ubuntu-26.04 | Build instrumented with clang and run `tools/coverage.py` |
 
 The lint job fails when clang-format would change a file, when cppcheck reports an `error`
-severity, when ruff or bandit report a finding over `tools/`, or when actionlint or yamllint report
-a problem in the workflow files. The ruff rule set is in `ruff.toml` and is the same in all five
+severity, when ruff or bandit report a finding over `tools/`, when the vcpkg advisory gate
+(`Harmonia/tools/check_vcpkg_advisories.py`, run from the Harmonia checkout the job fetches, against
+this repository's `vcpkg.json`) finds a known advisory in the pinned dependency closure, when the
+architecture gate (`python tools/check_arch.py --repo . --doc ARCHITECTURE.md`) or the documentation
+gate (`python tools/check_docs_refs.py . --strict`) reports a finding, when a Mermaid diagram does
+not parse or render (`tools/mermaid/check_mermaid.mjs`), or when actionlint or yamllint report a
+problem in the workflow files. The ruff rule set is in `ruff.toml` and is the same in all five
 repositories; a finding is fixed in the code, not added to the ignore list. bandit runs with the
 skips `B101,B314,B404,B405,B603,B607`.
 
@@ -293,6 +298,8 @@ The same checks can be run before pushing:
 clang-format --dry-run --Werror --style=file <source files>   # src/, tests/, *.cpp and *.hpp
 ruff check tools/
 bandit -r tools/ -q --skip B101,B314,B404,B405,B603,B607
+python tools/check_arch.py --repo . --doc ARCHITECTURE.md
+python tools/check_docs_refs.py . --strict
 ```
 
 ## Using Aether from another project
@@ -368,10 +375,10 @@ The evaluation API is described with animation: [Evaluation API](#evaluation-api
   `*.camera.toml`, render presets `*.render.toml`, tonemap presets `*.tonemap.toml`, opacity
   micromaps a `*.micromap.toml` descriptor with an `.omm` text sidecar, geometry `.obj`.
 - Keys are spelled as full words (`samples_per_pixel`, `environment_map`, `vertical_field_of_view`).
-- Vectors are `[x, y, z]`, colours `[r, g, b]`, quaternions `[x, y, z, w]`. Angles are in degrees.
-- Scenes are right-handed, Y-up, with −Z as the forward direction, and in metres.
-- Colours are linear. A material library declares its primaries with `colorspace`; the consumer
-  converts to the working colour space.
+- Vectors are `[x, y, z]`, colors `[r, g, b]`, quaternions `[x, y, z, w]`. Angles are in degrees.
+- Scenes are right-handed, Y-up, with −Z as the forward direction, and in meters.
+- Colors are linear. A material library declares its primaries with `colorspace`; the consumer
+  converts to the working color space.
 
 An *instance* is one placed mesh with a transform and a material. A *sub-mesh* is one part of an
 OBJ file between two `o`, `g` or `usemtl` statements; the C++ API and keys such as `materials`
@@ -414,7 +421,7 @@ material = "Red"
 translate = [0.0, 1.0, 0.0]
 ```
 
-A scene file is parsed in this order: material libraries, the four settings sections, metadata,
+A scene file is parsed in this order: material libraries, the five settings sections, metadata,
 meshes, flat instances, the node graph (which appends one instance per meshed node), the camera's
 node binding, skins, morph targets, animation tracks, analytic lights.
 
@@ -446,7 +453,7 @@ Each of the five sections is optional. Only the keys that are present are applie
 | `environment_map` | string | Equirectangular EXR used as image-based lighting |
 | `environment_unit_nits` | number | cd/m² per unit of the environment map's values |
 | `environment_rotation` | 4 numbers | Environment-map/local-to-world rotation `[qx, qy, qz, qw]`; normalized on load, nonzero and finite. Absent: identity. Lookups use the inverse rotation; importance-sampled directions use the forward rotation without changing their PDF |
-| `working_color_space` | string | Scene-referred working colour space: `lin_rec2020_scene`, `lin_rec709_scene`, or `lin_ap1_scene` (ACEScg). Absent: the consumer's default (Rec.2020). All assets are converted into it |
+| `working_color_space` | string | Scene-referred working color space: `lin_rec2020_scene`, `lin_rec709_scene`, or `lin_ap1_scene` (ACEScg). Absent: the consumer's default (Rec.2020). All assets are converted into it |
 
 `[camera]`:
 
@@ -456,11 +463,11 @@ Each of the five sections is optional. Only the keys that are present are applie
 | `vertical_field_of_view` | number | Vertical field of view in degrees |
 | `ev100` | number | Exposure value of the camera. The consumer multiplies every sample's radiance by the photographic calibration `1 / (1.2 × 2^ev100)`: a luminance of 1.2 nits is the scene-referred value 1.0 at EV100 = 0 (the photometric conversion the OpenPBR Surface specification refers to, Lagarde 2014). Scene lights are photometric, so this factor is part of the format's contract |
 | `exposure_compensation_ev` | number | Additional scene-wide exposure in stops; the consumer multiplies exposure by `2^value`. Absent: 0 |
-| `lens_radius` | number | Thin-lens aperture radius in metres. 0 or absent keeps the pinhole camera |
-| `focus_distance` | number | Thin-lens focus distance in metres; must be finite and positive when authored |
+| `lens_radius` | number | Thin-lens aperture radius in meters. 0 or absent keeps the pinhole camera |
+| `focus_distance` | number | Thin-lens focus distance in meters; must be finite and positive when authored |
 | `node` | string | Binds the camera to a node; see [Camera bound to a node](#camera-bound-to-a-node) |
 
-`[tonemap]` has one key, `tonemapper`, a keyword that names the tone-mapping curve (for example
+`[tonemap]` has one key, `tonemapper`, a keyword that names the tone mapper (for example
 `"aces"` or `"agx"`, the two presets included in `assets/presets/`). `[post_tonemap]` has one key,
 `renderer`, a keyword that selects an optional post-tonemap renderer (for example
 `"green_screen"`). Aether records both tokens as written and does not validate them; the consumer
@@ -471,8 +478,8 @@ with two keys:
 
 | Key | Type | Meaning |
 |-----|------|---------|
-| `density` | number | Extinction per metre at height zero. The extinction falls exponentially with the height |
-| `height` | number | Height in metres above height zero at which the extinction has fallen to 1/e |
+| `density` | number | Extinction per meter at height zero. The extinction falls exponentially with the height |
+| `height` | number | Height in meters above height zero at which the extinction has fallen to 1/e |
 
 ```toml
 [haze]
@@ -516,7 +523,7 @@ applied.
 | Preset | Keys | Presets in the repository |
 |--------|------|-----------------|
 | Render | `[render]` keys, top level | `assets/presets/preview.render.toml` (64 spp, 8 bounces, no environment map), the `meadow_<spp>spp_<bounces>bounce` and `relax_256spp_16bounce` variants with an environment map |
-| Camera | `[camera]` keys, top level | `cornell`, `openpbr_studio_wide`, `openpbr_studio_near`, `abeautifulgame` |
+| Camera | `[camera]` keys, top level | `cornell`, `openpbr_studio_wide`, `openpbr_studio_near`, `abeautifulgame`, `camera_suzanne` |
 | Tonemap | `tonemapper` | `aces`, `agx` |
 | Haze | `[haze]` keys, top level | none in the repository; the scenes that have haze write their two keys inline |
 
@@ -536,8 +543,10 @@ Instances, nodes and the camera share the same keys:
 | `rotate_x`, `rotate_y`, `rotate_z` | number | Rotation as Euler angles in degrees, an alternative to `rotate` |
 | `scale` | number or `[x, y, z]` | Scale; one number scales uniformly |
 
-`rotate` takes precedence: when it is present and well formed, the Euler keys are ignored. The
-Euler angles are applied in X, Y, Z order (`q = qz * qy * qx`). The transform is translation ×
+`rotate` takes precedence: when it is present and well formed, the Euler keys are ignored. A
+`rotate` that is not an array of four numbers leaves the rotation unset (the identity), and the
+Euler keys are ignored as well.
+The Euler angles are applied in X, Y, Z order (`q = qz * qy * qx`). The transform is translation ×
 rotation × scale: a point is scaled, then rotated, then translated. Absent keys leave the identity.
 
 ### Meshes
@@ -550,8 +559,8 @@ place it and assign materials.
 | `name` | string | Required. Instances and nodes reference the mesh by it |
 | `type` | string | `"box"` or `"sphere"`. Any other value, `"object"` included, declares an OBJ mesh |
 | `path` | string | OBJ file (OBJ meshes) |
-| `half_extents` | `[x, y, z]` | Half sizes of a box centred on the origin |
-| `radius` | number | Radius of a sphere centred on the origin |
+| `half_extents` | `[x, y, z]` | Half sizes of a box centered on the origin |
+| `radius` | number | Radius of a sphere centered on the origin |
 | `bounds` | `{ min = [..], max = [..] }` | Optional object-space axis-aligned bounding box |
 | `opacity_micromaps` | `{ "<group>" = "<descriptor>", ... }` | Optional opacity micromaps per OBJ group; see [Opacity micromaps](#opacity-micromaps) |
 
@@ -662,7 +671,9 @@ values = [0.0, 0.0, 0.0, 0.0,   0.0, 0.0, 0.0, 1.0,      0.0, 0.0, 0.0, 0.0,
 ```
 
 `[animation_clock]` holds `fps`, the number of ticks per second. It must be present and positive
-whenever `[[animation]]` tracks exist. Times in tracks are seconds.
+whenever `[[animation]]` tracks exist; a clock table that is present is validated even without
+tracks, so an `fps` that is missing, not finite or not positive is rejected in both cases. Times in
+tracks are seconds.
 
 | Key | Type | Meaning |
 |-----|------|---------|
@@ -706,7 +717,8 @@ Rejected at parse time, each with a message that names the track's target: a mis
 `target`, an unknown node, parameter, component or morph target, an unknown `interpolation`,
 an unknown `extrapolation`, empty
 `times` or `values`, a non-finite number, times that are not strictly ascending, a wrong number of
-values, and a missing or non-positive clock when tracks exist.
+values, and a missing clock when tracks exist or an `fps` that is missing, not finite or not
+positive whenever `[animation_clock]` is present.
 
 The `nodes/` grammar does not accept the parameter `weight`; a morph weight is addressed only
 through `morphs/`.
@@ -767,7 +779,7 @@ photometric, so every light carries a photometric intensity.
 [[light]]
 name = "Bulb"
 type = "point"                        # point | spot | rect | directional
-translate = [1.0, 2.0, 3.0]           # world position, metres
+translate = [1.0, 2.0, 3.0]           # world position, meters
 color = [1.0, 0.5, 0.25]              # linear RGB, each component at least 0
 intensity = 800.0                     # photometric, above 0
 unit = "candela"                      # candela | lumen | nit | lux
@@ -788,7 +800,7 @@ type = "rect"
 translate = [0.0, 3.0, 0.0]
 intensity = 1500.0
 unit = "nit"
-half_extents = [0.25, 0.5]            # along the local X and Y axes, metres
+half_extents = [0.25, 0.5]            # along the local X and Y axes, meters
 
 [[light]]
 name = "Sun"
@@ -807,7 +819,7 @@ unit = "lux"
 | `color_space` | all | Optional, default `lin_rec709_scene`; also `lin_rec2020_scene` or `lin_ap1_scene` (ACEScg) |
 | `intensity` | all | Required, finite and above 0 |
 | `unit` | all | Required. `candela` or `lumen` for `point` and `spot`, `nit` for `rect`, `lux` for `directional` |
-| `range` | `point`, `spot` | Optional, default 0. Distance in metres beyond which the light is off; 0 is the physical falloff without a cutoff |
+| `range` | `point`, `spot` | Optional, default 0. Distance in meters beyond which the light is off; 0 is the physical falloff without a cutoff |
 | `inner_angle`, `outer_angle` | `spot` | Required. Half angles in degrees from the axis: full emission up to `inner_angle`, zero at `outer_angle`, a linear falloff in the cosine between them. `0 <= inner_angle <= outer_angle <= 90` and `outer_angle > 0` |
 | `half_extents` | `rect` | Required. The two half sizes along the local X and Y axes, each above 0 |
 
@@ -942,7 +954,7 @@ rendering. Every key is optional, and a key with the wrong TOML type silently ke
 | `title` | string | empty | Short title |
 | `description` | string | empty | What the scene shows |
 | `units` | string | `"m"` | Unit of length |
-| `generator` | string | empty | Tool that wrote the file, with its version |
+| `generator` | string | empty | Tool that wrote the file, with its version. The Blender exporter writes `blender_to_aether/<version>` from its `bl_info`, so a committed fixture records the version that wrote it |
 | `assembly` | string | empty | How the scene fits together: what the parts are and how they connect |
 
 ```toml
@@ -1043,17 +1055,17 @@ an array of strings leaves the empty list, like every wrong-typed value.
 | File-level key | Default | Meaning |
 |----------------|---------|---------|
 | `model` | `"openpbr"` | Tags the material model of the parameters. Only `"openpbr"` is understood; a material with another model is skipped with a warning on stderr |
-| `colorspace` | `"lin_rec709_scene"` | Colour space of the colour values and colour textures: `lin_rec709_scene`, `lin_rec2020_scene`, or `lin_ap1_scene` (ACEScg) |
+| `colorspace` | `"lin_rec709_scene"` | Color space of the color values and color textures: `lin_rec709_scene`, `lin_rec2020_scene`, or `lin_ap1_scene` (ACEScg) |
 
-Both keys can be overridden inside a material. Colour values are always linear; the token names
-the primaries. Aether records the declared colour space on each material and converts nothing; the
-consumer converts to the working colour space.
+Both keys can be overridden inside a material. Color values are always linear; the token names
+the primaries. Aether records the declared color space on each material and converts nothing; the
+consumer converts to the working color space.
 
 Every material parameter is an OpenPBR Surface 1.1.2 input with its OpenPBR name, type, default and
 unit; the tables below list them. Lengths are OpenPBR's: `subsurface_radius` and `transmission_depth`
-in centimetres (world-space distances that object-transform scale does not change) and
-`thin_film_thickness` in micrometres. Aether stores these values verbatim and converts nothing here
-either; a renderer that works in metres converts when it loads the material. There is no
+in centimeters (world-space distances that object-transform scale does not change) and
+`thin_film_thickness` in micrometers. Aether stores these values verbatim and converts nothing here
+either; a renderer that works in meters converts when it loads the material. There is no
 renderer-specific material parameter.
 
 A library with textures is built on these conventions of the renderers:
@@ -1070,14 +1082,14 @@ A library with textures is built on these conventions of the renderers:
   blue of a float input's map are not read. `map_orm` is the one packed key: roughness in G,
   metalness in B, its R channel is not read.
 - A map of a length input stores the texel in the input's OpenPBR unit, like the scalar:
-  centimetres for `map_transmission_depth` and `map_subsurface_radius`, micrometres for
+  centimeters for `map_transmission_depth` and `map_subsurface_radius`, micrometers for
   `map_thin_film_thickness`.
 - A texel outside the range of its input gets the treatment the scalar table below gives that
   input: the [0, 1] inputs are saturated, `specular_weight` and `transmission_dispersion_scale`
   are raised to 0, the two scatter anisotropies are clamped to [-1, 1], the three IORs and the
   Abbe number are raised to 1. `map_orm`, `map_specular_roughness` and `map_base_metalness` are
   taken as read, as they always were (the BSDF clamps roughness itself).
-- A colour map defaults to the sRGB Rec.709 encoding, every other map to `data`; a key with the
+- A color map defaults to the sRGB Rec.709 encoding, every other map to `data`; a key with the
   suffix `_colorspace` declares another space (table below). Data maps are never decoded.
 - Every map is sampled at mip level 0, so fine detail aliases at a distance. A map is sampled
   linearly, with anisotropic filtering and repeat on both axes, unless its sampling metadata says
@@ -1098,7 +1110,7 @@ Scalar parameters (numbers):
 | `specular_roughness_anisotropy` | 0.0 | Clamped to [0, 1] |
 | `specular_ior` | 1.5 | Raised to 1 when smaller |
 | `transmission_weight` | 0.0 | Clamped to [0, 1] |
-| `transmission_depth` | 0.0 | A length in centimetres, a world-space distance; 0 means no absorption |
+| `transmission_depth` | 0.0 | A length in centimeters, a world-space distance; 0 means no absorption |
 | `transmission_scatter_anisotropy` | 0.0 | Clamped to [-1, 1] |
 | `transmission_dispersion_scale` | 0.0 | Raised to 0 when negative |
 | `transmission_dispersion_abbe_number` | 20.0 | |
@@ -1110,17 +1122,17 @@ Scalar parameters (numbers):
 | `fuzz_weight` | 0.0 | Clamped to [0, 1] |
 | `fuzz_roughness` | 0.5 | |
 | `thin_film_weight` | 0.0 | Clamped to [0, 1] |
-| `thin_film_thickness` | 0.5 | Film thickness in micrometres; raised to 0 when negative |
+| `thin_film_thickness` | 0.5 | Film thickness in micrometers; raised to 0 when negative |
 | `thin_film_ior` | 1.4 | Raised to 1 when smaller |
 | `emission_luminance` | 0.0 | Nits, range [0,∞). With `map_emission_luminance`, the material scalar is the map's authored scale; their product is the luminance |
 | `subsurface_weight` | 0.0 | Clamped to [0, 1] |
-| `subsurface_radius` | 1.0 | Mean free path length in centimetres, a world-space distance |
+| `subsurface_radius` | 1.0 | Mean free path length in centimeters, a world-space distance |
 | `subsurface_scatter_anisotropy` | 0.0 | Clamped to [-1, 1] |
 | `geometry_opacity` | 1.0 | Clamped to [0, 1]; the presence weight of the surface |
 
-Colour parameters (arrays of three numbers):
+Color parameters (arrays of three numbers):
 
-| Key | Default | Consumer converts with material's colour space |
+| Key | Default | Consumer converts with material's color space |
 |-----|---------|---------------------------------------------|
 | `base_color` | [0.8, 0.8, 0.8] | Yes |
 | `specular_color` | [1, 1, 1] | Yes |
@@ -1146,10 +1158,10 @@ untextured emitters retain NEE. This is unbiased (and usually noisier) and never
 texels through a constant proxy.
 
 Vector parameters (3-number arrays, `[x, y, z]`): the four OpenPBR vector3 inputs
-(`vectorSetters` in `MaterialKwTables.hpp`), stored verbatim as data and never colour-converted
-(`MaterialLibrary.cpp` passes them straight to `GpuMaterial`). Their default, the zero vector,
-leaves the geometry's own normal and the texture-coordinate tangent; an authored normal replaces
-the shading normal and an authored tangent starts the anisotropy frame.
+(`vectorSetters` in `MaterialKwTables.hpp`), stored verbatim as data and never color-converted
+(`MaterialLibrary.cpp` writes them into `MaterialDesc` through those setters). Their default, the
+zero vector, leaves the geometry's own normal and the texture-coordinate tangent; an authored
+normal replaces the shading normal and an authored tangent starts the anisotropy frame.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -1158,13 +1170,13 @@ the shading normal and an authored tangent starts the anisotropy frame.
 | `geometry_coat_normal` | `[0, 0, 0]` | World-space coat normal vector input |
 | `geometry_coat_tangent` | `[0, 0, 0]` | World-space coat tangent vector input |
 
-Texture maps. Each key is a file path; a key with the suffix `_colorspace` declares the colour
+Texture maps. Each key is a file path; a key with the suffix `_colorspace` declares the color
 space of that map. There are 41 `map_*` keys (`texturePathSetters` in `MaterialKwTables.hpp`):
 `map_` plus the OpenPBR input name for every input but the Boolean `geometry_thin_walled`, with
 `map_orm` the one packed exception. The vector keys above are separate keys, not texture-path
 aliases. The rows are in the consumer's bindless slot order (slots 0–40).
 
-| Key | OpenPBR input | Default colour space |
+| Key | OpenPBR input | Default color space |
 |-----|------------------------------|----------------------|
 | `map_base_color` | `base_color` | `srgb_rec709_scene` |
 | `map_geometry_normal` | `geometry_normal` | `data` |
@@ -1190,11 +1202,11 @@ aliases. The rows are in the consumer's bindless slot order (slots 0–40).
 | `map_specular_color` | `specular_color` | `srgb_rec709_scene` |
 | `map_specular_roughness_anisotropy` | `specular_roughness_anisotropy` | `data` |
 | `map_specular_ior` | `specular_ior` | `data` |
-| `map_transmission_depth` | `transmission_depth` (centimetres) | `data` |
+| `map_transmission_depth` | `transmission_depth` (centimeters) | `data` |
 | `map_transmission_scatter_anisotropy` | `transmission_scatter_anisotropy` | `data` |
 | `map_transmission_dispersion_scale` | `transmission_dispersion_scale` | `data` |
 | `map_transmission_dispersion_abbe_number` | `transmission_dispersion_abbe_number` | `data` |
-| `map_subsurface_radius` | `subsurface_radius` (centimetres) | `data` |
+| `map_subsurface_radius` | `subsurface_radius` (centimeters) | `data` |
 | `map_subsurface_radius_scale` | `subsurface_radius_scale` | `data` |
 | `map_subsurface_scatter_anisotropy` | `subsurface_scatter_anisotropy` | `data` |
 | `map_coat_color` | `coat_color` | `srgb_rec709_scene` |
@@ -1205,7 +1217,7 @@ aliases. The rows are in the consumer's bindless slot order (slots 0–40).
 | `map_fuzz_color` | `fuzz_color` | `srgb_rec709_scene` |
 | `map_fuzz_roughness` | `fuzz_roughness` | `data` |
 | `map_thin_film_weight` | `thin_film_weight` | `data` |
-| `map_thin_film_thickness` | `thin_film_thickness` (micrometres) | `data` |
+| `map_thin_film_thickness` | `thin_film_thickness` (micrometers) | `data` |
 | `map_thin_film_ior` | `thin_film_ior` | `data` |
 
 - The effective emission luminance is `emission_luminance * map_emission_luminance`. This preserves
@@ -1215,11 +1227,11 @@ aliases. The rows are in the consumer's bindless slot order (slots 0–40).
   alpha-test threshold: the opacity is the coverage, resolved stochastically by the renderers.
 - The `<key>_colorspace` tokens are `data`, `srgb_rec709_scene`, `lin_rec709_scene`,
   `lin_rec2020_scene` and `lin_ap1_scene`. An unknown token keeps the default and prints a warning on stderr.
-- One material uses one set of primaries: every colour map (`map_base_color`, `map_emission_color`,
+- One material uses one set of primaries: every color map (`map_base_color`, `map_emission_color`,
   `map_subsurface_color`, `map_transmission_color`, `map_specular_color`, `map_coat_color`,
   `map_fuzz_color`) must have the same primaries as the material's `colorspace` (an sRGB encoding
   with Rec.709 primaries matches `lin_rec709_scene`). A material that mixes them is skipped with a
-  warning. The check covers every map that declares a colour space; data maps carry no primaries
+  warning. The check covers every map that declares a color space; data maps carry no primaries
   and are exempt, including the color3 inputs that are data (`map_transmission_scatter`,
   `map_subsurface_radius_scale`).
 - Harmonia loads and binds all 41 map slots listed above (`SceneLoader` slots 0–40). The shared
@@ -1231,9 +1243,10 @@ aliases. The rows are in the consumer's bindless slot order (slots 0–40).
   default of OpenPBR's reference implementation (`geometry_tangent` is bound to the tangent of the
   geometry). A tangent map stores a direction `(x, y)` in the plane of the texture coordinates,
   and the anisotropic highlight stretches along it; `map_geometry_coat_tangent` does the same for the coat.
-- A key that is not listed above is ignored. A value of the wrong type leaves the default.
+- A key that is not listed above is ignored and reported on stderr (`unknown key "<key>",
+  ignoring - not an OpenPBR Surface 1.1.2 input`). A value of the wrong type leaves the default.
 
-A material whose parameters are all default is a diffuse grey surface.
+A material whose parameters are all default is a diffuse gray surface.
 
 #### Texture metadata
 
@@ -1316,7 +1329,9 @@ ignored and materials are assigned from the scene file.
   list so far.
 - A vertex is the triple (position, normal, texture coordinate). Vertices with the same values are
   merged within a sub-mesh and stored in order of first occurrence; the triangles index them. A
-  corner without a normal gets `(0, 1, 0)`, one without texture coordinates gets `(0, 0)`.
+  corner without an authored normal, or with a zero-length `vn`, gets the area-weighted geometric
+  normal of its position (the sum of the face normals of the triangles around it, normalized;
+  `(0, 1, 0)` only when that sum is zero), one without texture coordinates gets `(0, 0)`.
 - A file that cannot be opened, a face with an out-of-range position index or a malformed face
   corner makes the whole import fail.
 - Sub-meshes carry two names: `MeshGroup::name` is the `o`/`g` name in effect, or the file stem
@@ -1391,7 +1406,7 @@ records read.
 
 ### What is checked and what is ignored
 
-| Situation | Behaviour |
+| Situation | Behavior |
 |-----------|-----------|
 | A key that the format does not define | Ignored |
 | A value of the wrong TOML type in a settings, mesh, instance or node block | The key is ignored and keeps its default |
@@ -1419,7 +1434,8 @@ Every scene lives in `assets/` and can be opened with `aether-validate`.
 | Scenes | What they show | Render preset |
 |--------|----------------|---------------|
 | `cornell_classic`, `cornell_empty`, `cornell_spheres`, `cornell_suzanne`, `cornell_textured_cube` | The Cornell box: with two boxes, empty, with five spheres of different materials, with Suzanne and a glass sphere, with a textured cube | `preview` |
-| `cornell_classic_rec709` | The classic box in the Rec.709 working colour space, for colour-management checks | `preview` |
+| `dof` | The classic box through a thin lens: `lens_radius` 0.04 with the focus at 8 m, for the comparison of depth of field between the renderers | `preview` |
+| `cornell_classic_rec709` | The classic box in the Rec.709 working color space, for color-management checks | `preview` |
 | `analytic_lights` | The classic box lit by analytic lights instead of its emissive ceiling panel: a rect light of the same 10000 cd/m² where the panel is, a warm point light and a spot on the short box. The reference scene of [Analytic lights](#analytic-lights) | `preview` |
 | `openpbr_metals`, `openpbr_dielectrics`, `openpbr_specular`, `openpbr_coat`, `openpbr_fuzz`, `openpbr_organics`, `openpbr_thinfilm`, `openpbr_advanced` | Sphere showcases of each OpenPBR layer | meadow or relax presets, 64 to 256 spp |
 | `openpbr_mtlx` | The ten official MaterialX OpenPBR examples as spheres | meadow, 64 spp |
@@ -1429,7 +1445,8 @@ Every scene lives in `assets/` and can be opened with `aether-validate`.
 | `bunny_shaderball`, `dragon_teapot`, `ABeautifulGame`, `camera_suzanne` | Image-based-lighting showcases: bunny and ShaderBall, teapot and dragon, the MaterialX chess set, a Blender-exported scene | relax or meadow, 256 spp |
 | `skinned`, `skinned_dqs`, `skinned_pose`, `skinned_orbit`, `camera_orbit`, `camera_static`, `feature_matrix` | Blender-exported fixtures for skinning, morph targets, pose-bone animation and a camera bound to a node, read by `tests/test_blender_roundtrip.cpp` | `preview` or meadow, 64 spp |
 | `motion_blur` | A red cube crossing white ground at 192 m/s, for the comparison of motion blur between the renderers: `--shutter` and `--time-samples` blur it in both, and a sharp against a shuttered render fails the comparison | inline (meadow panorama, ACES), 256 spp or frames |
-| `haze` | Five red cubes on white ground at 5 m to 320 m and as high as 31 m, for the comparison of the distance haze between the renderers: a copy of the scene without its `[haze]` section is the clear reference, and the haze around each cube is read back from its own pixels | inline (`[haze]` 0.02 per metre, scale height 40 m), 256 spp or frames |
+| `haze` | Five red cubes on white ground at 5 m to 320 m and as high as 31 m, for the comparison of the distance haze between the renderers: a copy of the scene without its `[haze]` section is the clear reference, and the haze around each cube is read back from its own pixels | inline (`[haze]` 0.02 per meter, scale height 40 m), 256 spp or frames |
+| `probe_*` | The OpenPBR parity-probe suite: a checkered studio sweep alone (`probe_calibration__<config>`, `probe_env_only`) and with one shader ball carrying a single material under test (`probe_<material>__<config>`), each under four lighting configurations (IBL on or off × analytic light on or off). Generated by `tools/gen_openpbr_probe.py`; the scenes, their materials and their presets are described in [tools/README.md](tools/README.md#openpbr-parity-probe-suite-gen_openpbr_probepy) | inline; see the tools README |
 
 The image-based-lighting scenes reference presets of 64 to 256 samples per pixel. A path-traced
 reference is only clean at a high sample count: a low-sample reference is noisy, and comparing a
@@ -1445,7 +1462,7 @@ image-based-lighting comparison, the Hyperion reference is rendered at a high sa
 - Format keys are full words. A material parameter keeps its OpenPBR name; when OpenPBR and
   MaterialX name something differently, OpenPBR decides. OpenPBR Surface is the material model and
   the conformance target is version 1.1.2, in name, type, default and unit: lengths are OpenPBR's
-  centimetres (`thin_film_thickness`: micrometres), stored verbatim, and a renderer converts to its
+  centimeters (`thin_film_thickness`: micrometers), stored verbatim, and a renderer converts to its
   working unit on load. Aether has no material parameter of its own.
 - Defects are fixed in the code that owns them as soon as they are known; deferring a known defect
   is not an accepted resolution.
@@ -1473,6 +1490,9 @@ image-based-lighting comparison, the Hyperion reference is rendered at a high sa
 | [toml++](https://github.com/marzer/tomlplusplus) | TOML parsing, through vcpkg |
 | [GoogleTest](https://github.com/google/googletest) | Unit tests only |
 
+The `version` in `vcpkg.json` is the manifest's own version, not the project version; it is not
+kept in step with `project(... VERSION)`.
+
 ## References
 
 - **OpenPBR Surface** — Academy Software Foundation.
@@ -1481,7 +1501,7 @@ image-based-lighting comparison, the Hyperion reference is rendered at a high sa
 - **MaterialX** — specification and node library (OpenPBR node `open_pbr_surface`); the reference
   implementation the MaterialX converter reads.
   <https://materialx.org/> · <https://github.com/AcademySoftwareFoundation/MaterialX>
-- **ASWF Color Interop Forum** — the colour-space identifiers used by Aether
+- **ASWF Color Interop Forum** — the color-space identifiers used by Aether
   (`lin_rec709_scene` and the like). <https://github.com/AcademySoftwareFoundation/ColorInterop>
 - **Wavefront OBJ** — the geometry container (triangles only; its material statements are
   ignored).
