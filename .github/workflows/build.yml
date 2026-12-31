@@ -30,14 +30,14 @@ jobs:
       - name: clang-format
         run: |
           clang-format --version
-          find src include tests \( -name '*.hpp' -o -name '*.cpp' -o -name '*.h' \) -print0 2>/dev/null | \
+          find src tests \( -name '*.hpp' -o -name '*.cpp' -o -name '*.h' \) -print0 2>/dev/null | \
             xargs -0 -r clang-format --dry-run --Werror --style=file
 
       - name: cppcheck
         run: |
           # explicit source files, not dirs: slang-math is header-only (no
           # .cpp TU), so a dir scan would error with no analyzable paths
-          find src include \( -name '*.cpp' -o -name '*.cc' -o -name '*.h' -o -name '*.hpp' \) -print0 2>/dev/null | \
+          find src \( -name '*.cpp' -o -name '*.cc' -o -name '*.h' -o -name '*.hpp' \) -print0 2>/dev/null | \
             xargs -0 -r cppcheck --enable=warning,portability \
               --template='{file}:{line}: {severity}: {id}: {message}' \
               --inline-suppr 2>&1 | tee cppcheck_output.txt
@@ -61,6 +61,13 @@ jobs:
           path: Harmonia
       - name: vcpkg advisories (OSV)
         run: python Harmonia/tools/check_vcpkg_advisories.py vcpkg.json
+
+      - name: architecture and documentation gates
+        # vendored engines, no per-user install: the module contract against
+        # the include graph, and every Markdown link and backticked path.
+        run: |
+          python tools/check_arch.py --repo . --doc ARCHITECTURE.md
+          python tools/check_docs_refs.py . --strict
 
       - name: actionlint
         run: actionlint .github/workflows/build.yml

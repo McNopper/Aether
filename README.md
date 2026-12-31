@@ -203,18 +203,23 @@ importer's vertex order. Two `aether-validate` command-line tests
 fixtures `fixtures/lights.scene.toml` and `fixtures/lights_rejected.scene.toml`) are also
 registered without a label, so `-LE analysis` selects **215** tests.
 
-Three tests can carry the label `analysis`: `test_tidy` is registered whenever Python is found,
-and `test_arch` and `test_dead` are registered only where the check-arch and check-dead skills
-are installed in the user's OpenCode configuration. Each skips itself (exit code 77) when its
-tool is missing. `tools/check_tidy.py` resolves clang-tidy through Visual Studio (`vswhere`),
-so on Linux without that installation `test_tidy` skips.
+Four tests can carry the label `analysis`: `test_tidy` is registered whenever Python is found;
+`test_arch` and `test_docs_refs` are always registered, because their engines are vendored in
+`tools/` and the CI lint job runs both; `test_dead` is registered where the sibling checkouts
+exist next to the repository, since its family mode is what keeps a header that only another
+repository includes from being reported. `test_tidy` skips itself (exit code 77) when clang-tidy
+is missing: `tools/check_tidy.py` resolves clang-tidy through Visual Studio (`vswhere`), so on
+Linux without that installation `test_tidy` skips.
 
 Measured clean-tree counts (2026-12-27, with pier-city local stress files moved out of the
 repository and no `skip-worktree` entries): full Windows `ctest` **217/217 passed, 0 failed,
-0 skipped** (18.91 s; 215 non-`analysis` tests plus `test_tidy` and `test_arch`, 0 warnings build).
-On hosted CI, where per-user skills are not installed and only `test_tidy` carries `analysis`,
-216 tests register (215 on `-LE analysis`): Windows runs `test_tidy` and Linux skips it by its
-exit-77 contract. Historical note: the earlier `v1.2.3-pre-alpha` 227/227 local count included
+0 skipped** (18.91 s; 215 non-`analysis` tests plus `test_tidy` and `test_arch`, 0 warnings build),
+at a time when `test_arch` still depended on a per-user engine. Since the engines are vendored,
+hosted CI registers the 215 non-`analysis` tests plus `test_tidy`, `test_arch` and
+`test_docs_refs` (218 entries, 215 on `-LE analysis`); `test_dead` needs the sibling checkouts
+and is not registered there. Windows runs `test_tidy` and Linux skips it by its
+exit-77 contract. Historical note: the earlier
+`v1.2.3-pre-alpha` 227/227 local count included
 10 untracked local pier-city tests and 2 overlay-only CLI tests registered through a local
 `skip-worktree` `tests/CMakeLists.txt`; hosted CI on that release measured **214/214** on Windows
 and **213** executed passed plus `test_tidy` skipped (`out of 214`) on Linux.
@@ -1339,8 +1344,9 @@ image-based-lighting comparison, the Hyperion reference is rendered at a high sa
   `Build` CI passes on both `windows-latest` and `ubuntu-26.04` on the exact release commit.
   Release rules are in [PLAN.md](PLAN.md#release-rules).
 - Documentation follows the code: a relative link or a backticked file path in a Markdown file
-  must point to an existing file. The `check-docs-refs` script verifies this with the settings in
-  `.check-docs-refs.toml`; it is run by hand and is not part of CI.
+  must point to an existing file. `python tools/check_docs_refs.py . --strict` verifies this with
+  the settings in `.check-docs-refs.toml`; it is registered as `test_docs_refs` and runs in the
+  CI lint job.
 
 ## Dependencies
 

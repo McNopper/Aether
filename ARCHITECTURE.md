@@ -246,8 +246,9 @@ python tools/check_arch.py            # the check
 python tools/check_arch.py --report   # plus the layer stack and the measured module graph
 ```
 
-The check is registered as the CTest test `test_arch` where the check-arch skill is installed.
-It is not part of CI. The output lines and the exit codes are the same in every repository and
+The check is registered as the CTest test `test_arch` in every checkout, because the engine is
+vendored in `tools/`; the CI lint job runs it together with the documentation gate
+`test_docs_refs`. The output lines and the exit codes are the same in every repository and
 are described in Harmonia's `tools/README.md`.
 
 ## Changing the architecture

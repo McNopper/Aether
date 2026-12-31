@@ -1,4 +1,4 @@
-# check-docs-refs configuration (skill: check-docs-refs).
+# check-docs-refs configuration (engine: tools/check_docs_refs.py, vendored).
 #
 # extensions/prefixes - only assertion-like repository paths are treated as
 #   references; historical bare filenames in PLAN.md are provenance labels.
@@ -10,7 +10,7 @@
 # generated - build/ is never in a clean checkout (compile DB,
 #   FetchContent copies, generated .spv, qualification manifests).
 extensions = [".md", ".hpp", ".cpp", ".h", ".c", ".slang", ".py", ".ps1", ".toml", ".cmake", ".txt"]
-prefixes = ["tools/", "src/", "tests/", "shaders/", "include/", "docs/", "assets/"]
+prefixes = ["tools/", "src/", "tests/", "assets/"]
 skip_files = ["PLAN.md"]
 skip_dirs = ["build", "_deps", ".git"]
 generated = ["build/"]

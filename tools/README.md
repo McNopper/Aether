@@ -1102,18 +1102,20 @@ written when the option is off, and an inexact graph cancels the export before a
 
 ## Repository checks
 
-Four scripts support the C++ side of the repository. The commands in context are in the
+Five scripts support the C++ side of the repository. The commands in context are in the
 [README](../README.md#testing).
 
 | Script | Purpose | Exit codes |
 |--------|---------|------------|
 | `tools/check_arch.py` | Checks the include graph of `src/` against the contract in `ARCHITECTURE.md` | 0 clean, 1 violations, 2 configuration or usage error, 77 skipped |
+| `tools/check_docs_refs.py` | Checks every tracked Markdown file: relative links and, with `--strict`, backticked repository paths must resolve in the clean checkout | 0 clean, 2 findings, 1 usage or I/O error, 77 selftest skipped |
 | `tools/check_dead.py` | Finds orphan headers, sources that are never compiled and `FetchContent_Declare` names that are never consumed | 0 clean, 1 findings, 2 usage error, 77 nothing to scan |
 | `tools/check_tidy.py` | Runs clang-tidy over `build/compile_commands.json` in parallel | 0 clean, 1 error-category findings, 77 clang-tidy or database missing |
 | `tools/coverage.py` | Builds the instrumented tree, runs the tests and prints the line coverage of `src/` | 0 report produced, 1 failure, 77 LLVM tools missing, 2 usage or configuration problem |
 
 ```text
 python tools/check_arch.py [--repo DIR] [--doc FILE] [--report] [--json] [--diagram] [--derive [--scan DIRS] [--out FILE]] [--selftest] [--version]
+python tools/check_docs_refs.py ROOT [--strict] [--local] [--config FILE]
 python tools/check_dead.py [--repo DIR] [--family DIR] [--report] [--version]
 python tools/check_tidy.py [--db PATH] [--jobs N]
 python tools/coverage.py [--build DIR] [--skip-build] [--show]
@@ -1147,6 +1149,17 @@ directory; a header that a sibling includes is reported as information and is no
 A finding needs a look before anything is deleted. A justified finding is listed in
 `tools/check_dead.exceptions`, one entry per line: `<check> <path-or-name> <reason>`. Real dead
 code is deleted instead.
+
+### `check_docs_refs.py`
+
+The vendored engine of the documentation-reference check (every repository of the family carries
+the same file). It reads every tracked Markdown file and reports two classes: a relative link
+whose target resolves to nothing is always a finding; a backticked, path-like token that names no
+tracked file is a warning, or a finding with `--strict`. The truth is the clean checkout
+(`git ls-files`), so `--local` is needed to accept generated artifacts. The settings live in
+`.check-docs-refs.toml` at the root: extensions and path prefixes that count as references,
+skipped files and directories, generated prefixes, and the sibling repositories whose paths are
+trusted. The check is registered as the CTest test `test_docs_refs` and runs in the CI lint job.
 
 ### `check_tidy.py`
 
