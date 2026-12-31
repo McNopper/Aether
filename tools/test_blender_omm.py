@@ -16,6 +16,7 @@ Checks:
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -169,6 +170,19 @@ def main() -> None:
                 f"default OBJ gained material groups for {mesh['path']}",
             )
         validate_with_aether(default_path)
+        # Every material a face uses is in the report, exported, with the maps Aether reads; the
+        # two-material object contributes both of its slots.
+        report = json.loads((default_dir / "scene.scene.materials.report.json").read_text(encoding="utf-8"))
+        check(
+            sorted((entry["name"], entry["status"]) for entry in report["materials"])
+            == [("CutoutMat", "exported"), ("JpgMat", "exported"), ("PlainMat", "exported")],
+            f"materials report statuses unexpected: {report['materials']}",
+        )
+        opacity_maps = {entry["name"]: [t["map"] for t in entry["textures"]] for entry in report["materials"]}
+        check(
+            opacity_maps == {"CutoutMat": ["map_geometry_opacity"], "JpgMat": ["map_geometry_opacity"], "PlainMat": []},
+            f"materials report maps unexpected: {opacity_maps}",
+        )
 
         # 2. Opt-in baked export.
         out_dir = root / "omm_out"

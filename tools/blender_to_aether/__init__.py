@@ -9,6 +9,7 @@ bl_info = {
     "support": "COMMUNITY",
 }
 
+import json
 import math
 import re
 import struct
@@ -35,11 +36,12 @@ from scene_to_aether.format import (
     quote as _quote,
     single_precision_text as _single_precision_text,
     unique_name,
+    write_toml as _write_toml,
     ConversionError,
 )
-from scene_to_aether.openpbr import write_material_library
+from scene_to_aether.openpbr import OPENPBR_VERSION, material_table_name, validate_parameters
 
-from .openpbr_materials import material_parameters
+from .openpbr_materials import EXPORTED, REFUSED, export_material
 
 # Blender is Z-up / -Y-forward; Aether (like glTF) is Y-up / -Z-forward.
 # CONV is the axis swizzle (x, y, z)_blender -> (x, z, -y)_aether, i.e. a -90°
@@ -1506,47 +1508,142 @@ def _generator_field() -> str:
     return "blender_to_aether/" + ".".join(str(part) for part in bl_info["version"])
 
 
+def _used_materials(objects: Iterable[bpy.types.Object]) -> dict[bpy.types.Material, None]:
+    """The materials the faces of the mesh ``objects`` are rendered with, in first-use order.
+
+    Only a slot that owns faces is part of the export: the OBJ exporter writes a ``usemtl`` line only
+    for such a slot, and a material no face uses is neither bound nor written - a broken graph on an
+    unused slot does not stop the export. The face-to-slot assignment is read from the evaluated mesh,
+    the geometry the OBJ is written from. The material of a slot is the original data-block: an
+    object-linked slot counts with the material the object renders with, and the evaluated copy of a
+    material lags behind (a property a script sets is not in it until the next full evaluation).
+    A face whose slot is empty or out of range is unbound; the OBJ export binds it to
+    ``openpbr_default``.
+    """
+
+    used: dict[bpy.types.Material, None] = {}
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    for obj in objects:
+        if obj.type != "MESH":
+            continue
+        evaluated = obj.evaluated_get(depsgraph)
+        slots = [slot.material for slot in evaluated.material_slots]
+        for polygon in evaluated.data.polygons:
+            index = polygon.material_index
+            if 0 <= index < len(slots) and slots[index] is not None:
+                material = slots[index]
+                used.setdefault(material.original if material.is_evaluated else material)
+    return used
+
+
+def _write_material_library(path: Path, library: dict[str, dict[str, object]]) -> None:
+    """``scene_to_aether.openpbr.write_material_library``, plus the ``description`` of a material table.
+
+    The description is one of the three metadata keys of a material (Aether README, Material
+    libraries), not an OpenPBR input: the parameter validation refuses it, so it is written apart
+    from the validated parameters. Without descriptions the file is the shared writer's, byte for
+    byte (the test pins this).
+    """
+
+    lines = [f"model = {_quote('openpbr')}", f"colorspace = {_quote('lin_rec709_scene')}", ""]
+    for name, table in library.items():
+        params = {key: value for key, value in table.items() if key != "description"}
+        validate_parameters(params, f"material {name!r}")
+        lines.append(f"[{material_table_name(name)}]")
+        if "description" in table:
+            lines.append(f"description = {_quote(str(table['description']))}")
+        lines.extend(f"{key} = {_format_value(value)}" for key, value in params.items())
+        lines.append("")
+    _write_toml(path, lines)
+
+
+def _material_report_path(scene_path: Path) -> Path:
+    return scene_path.with_suffix(".materials.report.json")
+
+
+def _write_material_report(path: Path, scene_path: Path, entries: list[dict[str, object]], library: str) -> None:
+    """``<scene>.materials.report.json``: every material the export looked at, with its status, so a
+    refused or a skipped material can be told from an exported one without reading the console.
+    Sorted keys, one style of output: the same scene gives the same file."""
+
+    report = {
+        "generator": _generator_field(),
+        "blender": f"{bpy.app.version_string} ({bpy.app.build_hash.decode() if isinstance(bpy.app.build_hash, bytes) else bpy.app.build_hash})",
+        "material_model": f"OpenPBR Surface {OPENPBR_VERSION}",
+        "scene": scene_path.name,
+        "library": library or None,
+        "materials": entries,
+    }
+    path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+
+
 def _export_openpbr_materials(
     objects: Iterable[bpy.types.Object],
     scene: bpy.types.Scene,
     scene_path: Path,
-) -> str:
-    """Write ``<scene>.materials.toml`` from the materials of the mesh ``objects`` whose surface is
-    Blender's OpenPBR Surface node; return the library's file name, or "" when there is none.
+) -> tuple[str, list[str], list[str]]:
+    """Write ``<scene>.materials.toml`` and ``<scene>.materials.report.json`` from the materials the
+    faces of the mesh ``objects`` use; return the library's file name ("" when there is none), the
+    material warnings and the notices (one per DirectX normal map the export converted).
 
     Every parameter is OpenPBR's, in OpenPBR's unit (``openpbr_materials``); textures are copied
-    under ``textures`` beside the scene. A material whose surface is another shader is not
-    exported: the meshes keep its name, so a library named in the export options can supply it. An
-    OpenPBR node graph without an exact Aether equivalent stops the export with one message that
-    names every such node; nothing is approximated.
+    under ``textures`` beside the scene. A material whose surface is another shader is not exported:
+    the meshes keep its name, so a library named in the export options can supply it. An OpenPBR
+    node graph without an exact Aether equivalent - or whose DirectX normal map Blender does not
+    write back exactly - stops the export with one message that names every such node; nothing is
+    approximated. The report is written before that, so the refusals are in the
+    file; the scene and the library are not written then, while textures that materials before the
+    refusing one had copied stay under ``textures``.
     """
 
-    used: dict[bpy.types.Material, None] = {}
-    for obj in objects:
-        if obj.type == "MESH":
-            for material in obj.data.materials:
-                if material is not None:
-                    used.setdefault(material)
+    used = _used_materials(objects)
     library: dict[str, dict[str, object]] = {}
+    warnings: list[str] = []
+    notices: list[str] = []
+    entries: list[dict[str, object]] = []
     failures: list[str] = []
     for material in used:
-        try:
-            params = material_parameters(material, scene, scene_path.parent / "textures")
-        except ConversionError as error:
-            failures.append(f"material {material.name!r}: {error}")
-            continue
-        if params is not None:
-            library[material.name] = params
+        result = export_material(material, scene, scene_path.parent / "textures")
+        notices.extend(result.notices)
+        entry: dict[str, object] = {"name": material.name, "status": result.status, "node": result.node, "node_type": result.node_type}
+        if result.description:
+            entry["description"] = result.description
+        if result.tags:
+            entry["tags"] = result.tags
+        if result.warnings:
+            entry["warnings"] = result.warnings
+            warnings.extend(result.warnings)
+        if result.ignored_outputs:
+            entry["ignored_outputs"] = result.ignored_outputs
+        if result.status == REFUSED:
+            entry["refused"] = result.refused
+            failures.append(f"material {material.name!r}: {result.refused[0]}")
+        elif result.status == EXPORTED:
+            entry["textures"] = [
+                {"map": texture.map, "image": texture.image, "source": texture.source, "path": texture.path, "colorspace": texture.colorspace}
+                | ({"conversion": texture.conversion} if texture.conversion else {})
+                for texture in result.textures
+            ]
+            table = dict(result.params or {})
+            if result.description:
+                table["description"] = result.description
+            library[material.name] = table
+        entries.append(entry)
+    library_path = scene_path.with_suffix(".materials.toml")
+    # The library is named in the report only when it is written: a refusal stops the export before.
+    written = "" if failures or not library else library_path.name
+    if entries:
+        _write_material_report(_material_report_path(scene_path), scene_path, entries, written)
     if failures:
         raise ConversionError(
-            "the export stopped: these OpenPBR node graphs have no exact Aether equivalent\n  "
+            "the export stopped: these OpenPBR node graphs have no exact Aether equivalent, or a texture "
+            "of them cannot be written exactly\n  "
             + "\n  ".join(failures)
         )
     if not library:
-        return ""
-    library_path = scene_path.with_suffix(".materials.toml")
-    write_material_library(library_path, library)
-    return library_path.name
+        return "", warnings, notices
+    _write_material_library(library_path, library)
+    return library_path.name, warnings, notices
 
 
 def _obj_importer_groups(obj_path: Path) -> list[tuple[str, str]]:
@@ -2731,7 +2828,10 @@ class AetherSceneExporter(Operator, ExportHelper):
         name="Export OpenPBR Materials",
         description=(
             "Write <scene>.materials.toml from the materials whose surface is Blender's OpenPBR "
-            "node; their textures are copied to a textures folder beside the scene"
+            "node; their textures are copied to a textures folder beside the scene, a normal map in the "
+            "DirectX convention is copied with its green channel flipped (exact or refused), and "
+            "<scene>.materials.report.json lists every material looked at with its status, "
+            "maps, conversions, warnings and refusals"
         ),
         default=True,
     )
@@ -2922,12 +3022,15 @@ class AetherSceneExporter(Operator, ExportHelper):
             else list(context.scene.objects)
         )
         # The materials go first: an OpenPBR node graph without an exact Aether equivalent stops
-        # the export before any geometry is written, and the report names every such node.
+        # the export before any geometry is written, the error names every such node, and the
+        # materials report file holds them. What Blender set on a material and Aether cannot
+        # represent is a warning, not a stop. A DirectX normal map the export converted is a
+        # notice: one console line per converted image.
         try:
-            exported_library = (
+            exported_library, material_warnings, material_notices = (
                 _export_openpbr_materials(objects, context.scene, scene_path)
                 if self.export_materials
-                else ""
+                else ("", [], [])
             )
         except ConversionError as error:
             self.report({"ERROR"}, str(error))
@@ -2952,7 +3055,7 @@ class AetherSceneExporter(Operator, ExportHelper):
         data_paths: dict[str, Path] = {}
         # mesh name -> `usemtl` names of its OBJ (the node `materials` keys).
         mesh_usemtl: dict[str, list[str]] = {}
-        warnings: list[str] = []
+        warnings: list[str] = list(material_warnings)
 
         for obj in objects:
             parent_id = (
@@ -3113,6 +3216,9 @@ class AetherSceneExporter(Operator, ExportHelper):
                 warnings,
             )
 
+        for notice in material_notices:
+            print(f"Aether export: {notice}")
+            self.report({"INFO"}, notice)
         for warning in warnings:
             print(f"Aether export: {warning}")
             self.report({"WARNING"}, warning)

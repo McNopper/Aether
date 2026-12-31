@@ -1,6 +1,9 @@
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -303,6 +306,217 @@ TEST(MaterialLibrary, KwTablePairingInvariant) {
         EXPECT_NE(aether::format::texturePathSetters.find(base), aether::format::texturePathSetters.end())
             << "colorspace key without a texture-path sibling: " << entry.first;
     }
+}
+
+// ── The maps of every OpenPBR input ─────────────────────────────────────────
+
+namespace {
+
+/// The names of the 41 OpenPBR inputs, from the four value tables of the parser.
+std::set<std::string_view> inputNames() {
+    std::set<std::string_view> names;
+    for (const auto& entry : aether::format::colorSetters) {
+        names.insert(entry.first);
+    }
+    for (const auto& entry : aether::format::vectorSetters) {
+        names.insert(entry.first);
+    }
+    for (const auto& entry : aether::format::boolSetters) {
+        names.insert(entry.first);
+    }
+    for (const auto& entry : aether::format::scalarSetters) {
+        names.insert(entry.first);
+    }
+    return names;
+}
+
+/// The maps that default to the sRGB Rec.709 encoding: the colour inputs, except the two
+/// color3 inputs that are data (transmission_scatter, subsurface_radius_scale).
+constexpr std::string_view kColorMaps[] = {
+    "map_base_color",
+    "map_emission_color",
+    "map_subsurface_color",
+    "map_transmission_color",
+    "map_specular_color",
+    "map_coat_color",
+    "map_fuzz_color",
+};
+
+bool isColorMap(std::string_view key) {
+    return std::find(std::begin(kColorMaps), std::end(kColorMaps), key) != std::end(kColorMaps);
+}
+
+} // namespace
+
+TEST(MaterialLibrary, EveryInputButTheBooleanTakesAMap) {
+    // OpenPBR Surface 1.1.2 marks every input texturable but geometry_thin_walled, a Boolean.
+    // Each of the other forty inputs has `map_` + its OpenPBR name, and map_orm is the one
+    // packed key that is not an input's name.
+    const auto inputs = inputNames();
+    ASSERT_EQ(inputs.size(), 41U);
+    ASSERT_EQ(aether::format::texturePathSetters.size(), 41U);
+    std::set<std::string_view> mapped;
+    for (const auto& [key, slot] : aether::format::texturePathSetters) {
+        EXPECT_NE(slot, nullptr) << key;
+        if (key == "map_orm") {
+            continue;
+        }
+        ASSERT_TRUE(key.starts_with("map_")) << key;
+        const std::string_view input = key.substr(4);
+        EXPECT_TRUE(inputs.contains(input)) << key << " is not named after an OpenPBR input";
+        mapped.insert(input);
+    }
+    const std::set<std::string_view> withoutBoolean = [&inputs] {
+        auto rest = inputs;
+        rest.erase("geometry_thin_walled");
+        return rest;
+    }();
+    EXPECT_EQ(mapped, withoutBoolean) << "the inputs without a map";
+}
+
+TEST(MaterialLibrary, EveryInputMapParsesItsPathAndColorSpace) {
+    // Table-driven: the library is written from the keyword table itself, so a map added to the
+    // format without a test of its own is still parsed here. The tokens are the three a Rec.709
+    // material may declare: data, the sRGB encoding and linear Rec.709.
+    constexpr std::array<std::string_view, 3> tokens{"data", "srgb_rec709_scene", "lin_rec709_scene"};
+    constexpr std::array<aether::TextureColorSpace, 3> spaces{aether::TextureColorSpace::Data,
+                                                              aether::TextureColorSpace::SrgbRec709Scene,
+                                                              aether::TextureColorSpace::LinRec709Scene};
+    std::string body = "[Everything]\n";
+    std::size_t i = 0;
+    for (const auto& [key, slot] : aether::format::texturePathSetters) {
+        body += key;
+        body += " = \"";
+        body += key;
+        body += ".png\"\n";
+        body += key;
+        body += "_colorspace = \"";
+        body += tokens[i % tokens.size()];
+        body += "\"\n";
+        ++i;
+    }
+    MaterialFixture f{body};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Everything");
+    ASSERT_TRUE(mat.has_value());
+    i = 0;
+    for (const auto& [key, slot] : aether::format::texturePathSetters) {
+        SCOPED_TRACE(key);
+        const aether::TextureRef& ref = (*mat).*slot;
+        EXPECT_EQ(ref.path, std::string{key} + ".png");
+        EXPECT_EQ(ref.colorSpace, spaces[i % spaces.size()]);
+        ++i;
+    }
+}
+
+TEST(MaterialLibrary, MapDefaultsAreEmptyAndColorMapsDefaultToSrgb) {
+    // No map is bound by default; a colour map is declared sRGB Rec.709 unless the file says
+    // otherwise, every other map is data.
+    const aether::MaterialDesc mat;
+    for (const auto& [key, slot] : aether::format::texturePathSetters) {
+        SCOPED_TRACE(key);
+        const aether::TextureRef& ref = mat.*slot;
+        EXPECT_TRUE(ref.empty());
+        EXPECT_EQ(ref.colorSpace,
+                  isColorMap(key) ? aether::TextureColorSpace::SrgbRec709Scene : aether::TextureColorSpace::Data);
+    }
+}
+
+TEST(MaterialLibrary, MapOfTheWrongTypeLeavesTheDefault) {
+    // A map path is a string and a color space is a token: any other TOML type keeps the default,
+    // exactly like a wrong-typed scalar input, and never fails the load.
+    MaterialFixture f{"[Wrong]\n"
+                      "map_specular_color = [1.0, 0.0, 0.0]\n"
+                      "map_coat_ior = 1.5\n"
+                      "map_base_weight = true\n"
+                      "map_specular_color_colorspace = 1.0\n"
+                      "map_coat_ior_colorspace = \"pal\"\n"
+                      "map_fuzz_color = \"f.png\"\n"
+                      "map_fuzz_color_colorspace = \"lin_rec709_scene\"\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Wrong");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_TRUE(mat->map_specular_color.empty());
+    EXPECT_TRUE(mat->map_coat_ior.empty());
+    EXPECT_TRUE(mat->map_base_weight.empty());
+    EXPECT_EQ(mat->map_specular_color.colorSpace, aether::TextureColorSpace::SrgbRec709Scene);
+    EXPECT_EQ(mat->map_coat_ior.colorSpace, aether::TextureColorSpace::Data);
+    EXPECT_EQ(mat->map_fuzz_color.path, "f.png");
+    EXPECT_EQ(mat->map_fuzz_color.colorSpace, aether::TextureColorSpace::LinRec709Scene);
+}
+
+TEST(MaterialLibrary, BooleanInputHasNoMap) {
+    // geometry_thin_walled is a Boolean: a texture for it is not an OpenPBR input and is ignored
+    // like every unknown key (spelled in two parts so that no rename of the real keys touches it).
+    MaterialFixture f{"[Shell]\ngeometry_thin_walled = true\nmap_"
+                      "geometry_thin_walled = \"x.png\"\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Shell");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_TRUE(mat->geometry_thin_walled);
+    for (const auto& [key, slot] : aether::format::texturePathSetters) {
+        EXPECT_TRUE(((*mat).*slot).empty()) << key;
+    }
+}
+
+TEST(MaterialLibrary, EveryColorMapIsHeldToTheMaterialPrimaries) {
+    // Negative controls of the one-colour-space rule for the colour maps that had no check:
+    // subsurface, transmission and the new specular, coat and fuzz colour maps, each declared
+    // with its sRGB default inside a Rec.2020 material, skip the material.
+    for (const std::string_view key : kColorMaps) {
+        if (key == "map_base_color" || key == "map_emission_color") {
+            continue; // covered by MixedPrimariesPerMaterialIsRejected and AcesCgMaterialRejectsRec709ColorTexture
+        }
+        SCOPED_TRACE(key);
+        const std::string body =
+            std::string{"[Wide]\ncolorspace = \"lin_rec2020_scene\"\n"} + std::string{key} + " = \"t.png\"\n";
+        MaterialFixture f{body};
+        ASSERT_TRUE(f.loaded);
+        EXPECT_FALSE(f.lib.get("Wide").has_value()) << "a Rec.709 color map passed in a Rec.2020 material";
+
+        // Positive control: the same map declared in the material's primaries is accepted.
+        const std::string matching = std::string{"[Wide]\ncolorspace = \"lin_rec2020_scene\"\n"} + std::string{key} +
+                                     " = \"t.png\"\n" + std::string{key} + "_colorspace = \"lin_rec2020_scene\"\n";
+        MaterialFixture g{matching};
+        ASSERT_TRUE(g.loaded);
+        const auto mat = g.lib.get("Wide");
+        ASSERT_TRUE(mat.has_value());
+        EXPECT_EQ(((*mat).*aether::format::texturePathSetters.find(key)->second).colorSpace,
+                  aether::TextureColorSpace::LinRec2020Scene);
+    }
+    // Pass-to-pass: the same colour maps with their sRGB default are accepted in a Rec.709 material.
+    std::string body{"[Narrow]\n"};
+    for (const std::string_view key : kColorMaps) {
+        body += key;
+        body += " = \"t.png\"\n";
+    }
+    MaterialFixture f{body};
+    ASSERT_TRUE(f.loaded);
+    EXPECT_TRUE(f.lib.get("Narrow").has_value());
+}
+
+TEST(MaterialLibrary, DataMapsAreExemptFromThePrimariesRule) {
+    // Data carries no primaries: the data maps, including the color3 input subsurface_radius_scale,
+    // are accepted in any material. A map that declares a colour space is held to it, whatever its
+    // default: subsurface_radius_scale declared sRGB in a Rec.2020 material skips the material.
+    MaterialFixture f{"[Wide]\n"
+                      "colorspace = \"lin_rec2020_scene\"\n"
+                      "map_subsurface_radius_scale = \"r.png\"\n"
+                      "map_transmission_scatter = \"s.png\"\n"
+                      "map_base_weight = \"w.png\"\n"
+                      "map_specular_ior = \"i.png\"\n"};
+    ASSERT_TRUE(f.loaded);
+    const auto mat = f.lib.get("Wide");
+    ASSERT_TRUE(mat.has_value());
+    EXPECT_EQ(mat->map_subsurface_radius_scale.colorSpace, aether::TextureColorSpace::Data);
+    EXPECT_EQ(mat->map_transmission_scatter.colorSpace, aether::TextureColorSpace::Data);
+
+    MaterialFixture g{"[Wide]\n"
+                      "colorspace = \"lin_rec2020_scene\"\n"
+                      "map_subsurface_radius_scale = \"r.png\"\n"
+                      "map_subsurface_radius_scale_colorspace = \"srgb_rec709_scene\"\n"};
+    ASSERT_TRUE(g.loaded);
+    EXPECT_FALSE(g.lib.get("Wide").has_value());
 }
 
 // ── Library metadata ([meta] block and per-material description) ────────────

@@ -8,28 +8,53 @@ defaults. So neither direction needs a per-socket table, and no value is scaled 
 parameters are validated with `scene_to_aether.openpbr`, and an OpenPBR length changes its unit only
 through `scene_to_aether.openpbr.convert_length`.
 
-    Blender -> Aether   `material_parameters()`   the OpenPBR node that feeds a material, as an
-                                                  Aether parameter table (used by the exporter)
+    Blender -> Aether   `export_material()`       one material as the exporter takes it: the parameter
+                                                   table of its OpenPBR node, and what else there is
+                                                   to say about it (warnings, ignored outputs, maps)
+                          `material_parameters()`  the parameter table alone (raises on a refusal)
     Aether -> Blender   `build_node()`            the node and its textures for a parameter table
-                                                  (used by tools that render an Aether material)
+                                                   (used by tools that render an Aether material)
 
 What is exact, and therefore exported as a texture reference:
 
 * an unlinked socket: its value (a length converted from scene units into OpenPBR's);
 * `geometry_opacity` <- the Alpha output of an image; a colour input <- its Color output;
 * `geometry_normal` / `geometry_coat_normal` <- the Color output through a tangent-space Normal Map
-  node of strength 1;
+  node of strength 1 that names no UV layer. In the OpenGL convention the image file is copied as it
+  is; in the DirectX convention (`convention = 'DIRECTX'`, the green channel pointing down) the
+  exporter flips the green channel into a new file (`g' = 1 - g`, red, blue and alpha unchanged):
+  Aether reads a normal map in the OpenGL convention. The flip is exact or nothing: the written
+  file is read back and compared with the source at the precision of the data (`_flipped_file`);
 * a float input <- the Red output of a Separate Color node fed by an image;
 * `emission_luminance` <- that Red output directly, or through one Multiply node whose other
   input is a constant: the map times the material's scale (the one math shape that is exact);
 * `specular_roughness` <- Green and `base_metalness` <- Blue of ONE image: the packed `map_orm`.
 
-Anything else a material does to an OpenPBR input is reported as a ConversionError that names the
-node and is never approximated. In particular Blender takes the luminance of a colour that is plugged
-straight into a float socket (measured on 5.4.0 Alpha 2c94f41737bf: 0.2126 / 0.7152 / 0.0722), while
-an Aether float map reads the red channel, so that connection is not the same map. A texture uses the
-active render UV layer of the mesh; a node graph that selects other coordinates has no Aether
-equivalent.
+What is refused, never approximated, with a ConversionError that names the node:
+
+* anything else a material does to an OpenPBR input. In particular Blender takes the luminance of a
+  colour that is plugged straight into a float socket (measured on 5.4.0 Alpha 2c94f41737bf:
+  0.2126 / 0.7152 / 0.0722), while an Aether float map reads the red channel, so that connection is
+  not the same map. A texture uses the active render UV layer of the mesh; a node graph that selects
+  other coordinates has no Aether equivalent;
+* a normal map in the DirectX convention when there is no texture directory to write the flipped
+  file to (textures referenced in place), or when Blender's image writer does not write that file
+  back exactly - a 16-bit PNG in Blender 5.4.0 Alpha (`_flipped_file`);
+* an Image Texture node that is not at its defaults where Aether samples every map alike: the node's
+  own texture transform, projection, wrap mode, interpolation, colour correction, and the layer or
+  pass it reads from a multilayer image. The format has no key for any of them;
+* a data map (every map but those of the colour inputs) whose image is in a colour space: Aether
+  reads such a map as raw numbers (`data`), so the image has to be Non-Color in Blender;
+* a map of a length input, unless one scene unit is that input's OpenPBR unit: Blender measures the
+  socket in scene units and cannot convert a texture;
+* a tangent. Blender's `Geometry Tangent` is a vector per shading point, Aether's `map_geometry_tangent`
+  a direction in the plane of the texture coordinates; the two are not the same thing (a known
+  limitation, there is no conversion).
+
+What is exported as Aether renders it and reported in a warning: Blender material settings that are
+not OpenPBR inputs and that Aether has no equivalent for - blended or clipped alpha, backface
+culling, a displacement method, a thickness model - and a linked Volume, Displacement or Thickness
+output of the material output. DITHERED opacity and no culling, the defaults, match Aether.
 
 One deviation of Blender's node from the specification is preserved, not corrected: its
 `subsurface_radius` default of 1 is one scene unit (a metre in a metric scene) where OpenPBR's 1 is
@@ -41,22 +66,44 @@ from __future__ import annotations
 import math
 import shutil
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import bpy
+import numpy as np
 
 from scene_to_aether.format import ConversionError
 from scene_to_aether.openpbr import (
-    CENTIMETRE, COLOR3, FLOAT, INPUTS, MICROMETRE, SRGB, TEXTURABLE, VECTOR3, convert_length, length_from_metres,
-    validate_parameters,
+    CENTIMETRE, COLOR3, DATA, FLOAT, INPUTS, MICROMETRE, SRGB, TEXTURABLE, VECTOR3, convert_length,
+    default_colorspace, input_of_map, length_from_metres, validate_parameters,
 )
 
 SURFACE_NODE = "ShaderNodeBsdfOpenPBR"
 NORMAL_INPUTS = frozenset({"geometry_normal", "geometry_coat_normal"})
+# The conventions a Normal Map node can be in. OpenGL: the green channel points up, which is how Aether
+# and Harmonia read a normal map. DirectX: the green channel points down; the exporter flips it.
+OPENGL, DIRECTX = "OPENGL", "DIRECTX"
+# Blender's file formats a float buffer is written in as it is; a byte buffer is always written as a PNG.
+FLOAT_FILE_FORMATS = frozenset({"OPEN_EXR", "PNG", "TIFF", "HDR"})
+CONVERTED_SUFFIX = "_opengl"  # <stem>_opengl.<ext>: the OpenGL-convention copy of a DirectX normal map
 # Aether's tangent maps store a direction in the plane of the texture coordinates; Blender's node
-# has no input with that meaning, so these two maps cannot cross between the two.
+# takes a tangent per shading point. There is no conversion between the two.
 TANGENT_INPUTS = frozenset({"geometry_tangent", "geometry_coat_tangent"})
+REROUTE_NODE = "NodeReroute"
+# Material Output inputs that hold a graph of their own; Aether has a surface graph only.
+OUTPUT_GRAPHS = {"Volume": "volume", "Displacement": "displacement", "Thickness": "thickness"}
+
+# ---- capability probe: a texture attached to the socket itself ---------------------------------
+# Blender 5.4.0 Alpha (c90c5498ec8d) has no factor sub-sockets: `NodeSocketFloatFactor` is the class of the
+# float inputs and has only the generic socket RNA, `NodeSocketColorFactor` does not exist (colour inputs are
+# `NodeSocketColor`), and no class of the node's sockets exposes a texture property. A texture reaches an
+# OpenPBR input through the node graph only. A build that gives a socket one of these properties is detected
+# here; the exporter does not read such a socket yet, and says so per socket instead of ignoring it.
+FACTOR_SOCKET_CLASSES = ("NodeSocketColorFactor", "NodeSocketFloatFactor")
+SOCKET_TEXTURE_PROPERTIES = (
+    "texture", "texture_scale", "texture_rotation", "texture_translation", "texture_mapping", "uv_map",
+    "interpolation", "extension", "projection",
+)
 
 # Blender socket classes that carry a length, and what each one measures.
 DISTANCE_SOCKET = "NodeSocketFloatDistance"  # a scene length: scene units, each scale_length metres
@@ -65,12 +112,26 @@ WAVELENGTH_UM_SOCKET = "NodeSocketFloatWavelengthUm"  # micrometres, which are O
 # Blender colour spaces (OCIO names) as ColorInterop interop IDs.
 COLORSPACES = {
     "sRGB": SRGB,
-    "Non-Color": "data",
+    "Non-Color": DATA,
     "Linear Rec.709": "lin_rec709_scene",
     "Linear Rec.2020": "lin_rec2020_scene",
     "ACEScg": "lin_ap1_scene",
 }
 _BLENDER_NAME_OF = {token: name for name, token in COLORSPACES.items()}
+
+# The Image Texture node as a new node is in Blender 5.4.0 Alpha (c90c5498ec8d). Aether samples every map alike
+# - the mesh's single UV set, no transform, a REPEAT wrap, a linear filter, the first layer of the file - and the
+# format has no key for a transform, a wrap mode, a projection, a filter or a layer, so a map's node has to be
+# at these values. The image user's frame settings (frame, offset, cyclic) are not among them: they select a frame
+# of a sequence or a movie, which are refused as sources, and a still image is loaded by its literal file name
+# whatever they say (measured: a FILE image whose path holds `####` does not resolve a frame).
+TEXTURE_PROJECTION = "FLAT"
+TEXTURE_EXTENSION = "REPEAT"
+TEXTURE_INTERPOLATION = "Linear"
+TEXTURE_MAPPING_TYPE = "POINT"
+TEXTURE_MAPPING = "FLAT"
+TEXTURE_MAPPING_AXES = ("X", "Y", "Z")
+TEXTURE_COLOR_BLEND = "MIX"
 
 
 def socket_key(socket) -> str:
@@ -117,6 +178,15 @@ def blender_length(key: str, value: float, socket, scale_length: float) -> float
     raise ConversionError(f"{key} is an OpenPBR length in {unit}, but Blender measures it with a {socket.bl_idname}")
 
 
+def length_map_is_exact(key: str, scale_length: float) -> bool:
+    """Whether a texture of the length input `key` means the same in Blender and in Aether: Blender measures
+    the socket in scene units and a texture is not converted, Aether reads the map in OpenPBR's unit, so the
+    two agree only when one scene unit is that unit (a centimetre scene for a distance socket). The unit scale
+    is a float32 in Blender (0.01 is held as 0.0099999997...), so the comparison allows for that rounding."""
+
+    unit = INPUTS[key].unit
+    return math.isclose(scale_length, {"cm": 0.01, "um": 1.0e-6}[unit], rel_tol=1.0e-6, abs_tol=0.0)
+
 
 def scene_scale_length(scene) -> float:
     """Metres per Blender unit of `scene` (`unit_settings.scale_length`; 1.0 for a metric scene)."""
@@ -127,27 +197,108 @@ def scene_scale_length(scene) -> float:
     return scale
 
 
-def surface_node(material):
-    """The OpenPBR Surface node whose BSDF feeds the material's active output, or None."""
+def factor_socket_classes() -> tuple[str, ...]:
+    """The factor socket classes this Blender defines (`bpy.types`): `NodeSocketFloatFactor` alone in 5.4.0
+    Alpha (c90c5498ec8d)."""
+
+    return tuple(name for name in FACTOR_SOCKET_CLASSES if hasattr(bpy.types, name))
+
+
+def socket_texture_properties(socket) -> tuple[str, ...]:
+    """The texture properties the class of `socket` exposes: none in Blender 5.4.0 Alpha (c90c5498ec8d), where a
+    texture reaches an OpenPBR input through the node graph only. A build that attaches one to the socket itself
+    (a factor sub-socket) is seen here, and the export reports the socket, so it is not ignored."""
+
+    properties = socket.bl_rna.properties
+    return tuple(name for name in SOCKET_TEXTURE_PROPERTIES if name in properties)
+
+
+def _surface_link(material):
+    """The active material output of `material` and the link that feeds its Surface input, followed through
+    reroutes; (None, None) when there is no such output or nothing feeds the surface."""
 
     tree = material.node_tree
     if tree is None:
-        return None
+        return None, None
     output = next((n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial" and n.is_active_output), None)
     if output is None:
-        return None
+        return None, None
     links = output.inputs["Surface"].links
-    if not links or links[0].from_node.bl_idname != SURFACE_NODE or links[0].from_socket.name != "BSDF":
+    if not links:
+        return output, None
+    link = links[0]
+    seen: set[str] = set()
+    while link.from_node.bl_idname == REROUTE_NODE and link.from_node.name not in seen:
+        seen.add(link.from_node.name)
+        inner = link.from_node.inputs[0].links
+        if not inner:
+            break
+        link = inner[0]
+    return output, link
+
+
+def surface_node(material):
+    """The OpenPBR Surface node whose BSDF feeds the material's active output - through reroutes - or None."""
+
+    _output, link = _surface_link(material)
+    if link is None or link.from_node.bl_idname != SURFACE_NODE or link.from_socket.name != "BSDF":
         return None
-    return links[0].from_node
+    return link.from_node
 
 
 @dataclass(frozen=True)
 class _Source:
-    """An image as a material graph reaches it, with the Image Texture node for messages."""
+    """An image as a material graph reaches it, with the node the messages name: the Image Texture
+    node, or - when `flip_green` is set - the Normal Map node that reads the image in the DirectX
+    convention (the green channel pointing down): the exported file then has its green channel flipped."""
 
     image: object
     node: object
+    flip_green: bool = False
+
+
+@dataclass(frozen=True)
+class TextureExport:
+    """One map as it is written.
+
+    `conversion` is set when the written file is not the image's own: the OpenGL-convention copy of a
+    DirectX normal map, as `{"source", "target", "reason"}`."""
+
+    map: str  # the Aether key
+    image: str  # the Blender image's name
+    source: str  # the image's file, or `packed` / `generated`
+    path: str  # the path written to the library
+    colorspace: str  # the map's colour space token
+    conversion: dict[str, str] | None = None
+
+
+EXPORTED, REFUSED, SKIPPED = "exported", "refused", "skipped-non-openpbr"
+
+
+@dataclass
+class MaterialExport:
+    """One material as the exporter takes it.
+
+    `status` is `exported` (the parameter table is in `params`), `refused` (the graph has no exact Aether
+    equivalent; `refused` says why, nothing is exported) or `skipped-non-openpbr` (the surface is another shader
+    or nothing feeds it). `warnings` names what Blender set and Aether has no equivalent for, `notices` what
+    the export did to a texture that the user should know (a DirectX normal map it converted), `ignored_outputs`
+    the Material Output inputs that hold a graph Aether does not export, `textures` the maps written. A material's
+    custom properties `description` and `tags` are read like an object's: the description is written to the
+    material table, the tags only here, because the format has no tags key.
+    """
+
+    status: str
+    node: str = ""
+    node_type: str = ""
+    params: dict[str, object] | None = None
+    textures: list[TextureExport] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)
+    ignored_outputs: list[str] = field(default_factory=list)
+    description: str = ""
+    tags: list[str] = field(default_factory=list)
+    refused: list[str] = field(default_factory=list)
 
 
 def _upstream(socket):
@@ -161,8 +312,50 @@ def _require_upstream(socket, what: str):
     return upstream
 
 
+def _nondefault_texture_settings(node) -> list[str]:
+    """What an Image Texture node sets beyond a new node, as `setting = value`; empty when Aether samples the
+    image the way Blender does."""
+
+    found: list[str] = []
+    mapping = node.texture_mapping
+    if tuple(mapping.translation) != (0.0, 0.0, 0.0):
+        found.append(f"texture_mapping.translation = {tuple(mapping.translation)}")
+    if tuple(mapping.rotation) != (0.0, 0.0, 0.0):
+        found.append(f"texture_mapping.rotation = {tuple(mapping.rotation)}")
+    if tuple(mapping.scale) != (1.0, 1.0, 1.0):
+        found.append(f"texture_mapping.scale = {tuple(mapping.scale)}")
+    if mapping.vector_type != TEXTURE_MAPPING_TYPE:
+        found.append(f"texture_mapping.vector_type = {mapping.vector_type!r}")
+    if mapping.mapping != TEXTURE_MAPPING:
+        found.append(f"texture_mapping.mapping = {mapping.mapping!r}")
+    if (mapping.mapping_x, mapping.mapping_y, mapping.mapping_z) != TEXTURE_MAPPING_AXES:
+        found.append(f"texture_mapping.mapping = {(mapping.mapping_x, mapping.mapping_y, mapping.mapping_z)}")
+    if mapping.use_min or mapping.use_max:
+        found.append(f"texture_mapping.use_min/use_max = {(mapping.use_min, mapping.use_max)}")
+    if node.projection != TEXTURE_PROJECTION:
+        found.append(f"projection = {node.projection!r}")
+    if node.extension != TEXTURE_EXTENSION:
+        found.append(f"extension = {node.extension!r}")
+    if node.interpolation != TEXTURE_INTERPOLATION:
+        found.append(f"interpolation = {node.interpolation!r}")
+    color = node.color_mapping
+    if color.use_color_ramp:
+        found.append("color_mapping.use_color_ramp = True")
+    if (color.brightness, color.contrast, color.saturation) != (1.0, 1.0, 1.0):
+        found.append(f"color_mapping.brightness/contrast/saturation = {(color.brightness, color.contrast, color.saturation)}")
+    if color.blend_type != TEXTURE_COLOR_BLEND or color.blend_factor != 0.0:
+        found.append(f"color_mapping.blend_type = {color.blend_type!r}, color_mapping.blend_factor = {color.blend_factor}")
+    user = node.image_user
+    if user.layer_name:
+        found.append(f"image_user.layer_name = {user.layer_name!r}")
+    if user.pass_name:
+        found.append(f"image_user.pass_name = {user.pass_name!r}")
+    return found
+
+
 def _image_source(node) -> _Source:
-    """The image an Image Texture node holds, provided it samples the mesh's active render UV layer."""
+    """The image an Image Texture node holds, provided Blender and Aether sample it alike: from the mesh's
+    active render UV layer, untransformed, flat, repeating, linear, the first layer of the file."""
 
     if node.bl_idname != "ShaderNodeTexImage":
         raise ConversionError(f"{node.bl_idname} has no OpenPBR equivalent: an input can only take an image")
@@ -171,6 +364,12 @@ def _image_source(node) -> _Source:
     vector = _upstream(node.inputs["Vector"])
     if vector is not None and not (vector.node.bl_idname == "ShaderNodeUVMap" and not vector.node.uv_map):
         raise ConversionError(f"{vector.node.bl_idname} selects the texture coordinates: a texture uses the active render UV layer")
+    settings = _nondefault_texture_settings(node)
+    if settings:
+        raise ConversionError(
+            f"the Image Texture node {node.name!r} of image {node.image.name!r} sets {', '.join(settings)}: Aether samples "
+            "every map with the mesh's single UV set, untransformed, repeating, linear, and the format has no key for a "
+            "transform, a wrap mode, a projection, a filter or an image layer")
     return _Source(node.image, node)
 
 
@@ -179,6 +378,14 @@ def _colorspace(image) -> str:
     if name not in COLORSPACES:
         raise ConversionError(f"image {image.name!r} uses the colour space {name!r}, which has no ColorInterop id")
     return COLORSPACES[name]
+
+
+def map_is_data(map_key: str) -> bool:
+    """Whether Aether reads a map as raw numbers (`data`): every map the shared table declares `data` by default
+    (`default_colorspace`), and the packed `map_orm`, which is no OpenPBR input and is data too."""
+
+    name = input_of_map(map_key)
+    return name not in INPUTS or default_colorspace(name) == DATA
 
 
 def _write_copy(image, target: Path) -> None:
@@ -198,9 +405,164 @@ def _write_copy(image, target: Path) -> None:
         raise ConversionError(f"image {image.name!r} could not be written to {target}")
 
 
-def _texture_file(source: _Source, texture_dir: Path | None, copy_textures: bool) -> str:
-    """The path of a map as it is written: a copy under `texture_dir` (relative to the library), or
-    the image's own file."""
+def _converted_format(image) -> str:
+    """The file format Blender writes the OpenGL-convention copy of `image` in: the image's own format
+    when that keeps a float buffer (an EXR as EXR, a 16-bit PNG as a 16-bit PNG), else PNG - a byte
+    image is its decoded bytes whatever its file is, and a PNG keeps them."""
+
+    if image.is_float and image.file_format in FLOAT_FILE_FORMATS:
+        return image.file_format
+    return "PNG"
+
+
+CONVERTED_EXTENSIONS = {"OPEN_EXR": ".exr", "PNG": ".png", "TIFF": ".tiff", "HDR": ".hdr"}
+
+
+def _decoded(path: Path, width: int, height: int, colorspace: str):
+    """The pixels of the image file `path` as Blender decodes it - `width * height` rows of R, G, B, A
+    float32, the form `image.pixels` gives - or None when Blender cannot read it as that size."""
+
+    try:
+        image = bpy.data.images.load(str(path))
+    except RuntimeError:
+        return None
+    try:
+        if (int(image.size[0]), int(image.size[1])) != (width, height):
+            return None
+        # The same colour space setting as the source, so both are decoded alike.
+        image.colorspace_settings.name = colorspace
+        pixels = np.empty(width * height * 4, dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+    finally:
+        bpy.data.images.remove(image)
+    return pixels.reshape(-1, 4)
+
+
+def _flipped_exactly(original, written) -> bool:
+    """Whether `written` is `original` with its green channel flipped, exactly: red, blue and alpha the
+    same numbers, and green the same at the precision of the data. Both are `width * height` rows of
+    R, G, B, A float32 as Blender decodes them. An 8- or 16-bit image holds steps of 1/255 or 1/65535
+    (the comparison is made on the steps), a half-float image the nearest half, a float image the float."""
+
+    if original.shape != written.shape:
+        return False
+    if not bool((original[:, (0, 2, 3)] == written[:, (0, 2, 3)]).all()):
+        return False
+    green = original[:, 1]
+    for scale in (255.0, 65535.0):
+        steps = np.rint(green * scale)
+        if bool((np.abs(green * scale - steps) < 1.0e-3).all()):
+            return bool((np.rint(written[:, 1] * scale) == scale - steps).all())
+    flipped = np.float32(1.0) - green
+    if bool((written[:, 1] == flipped).all()):
+        return True
+
+    def as_half(values):
+        return values.astype(np.float16).astype(np.float32)
+
+    # A half-float source: the flip is written back as the nearest half, which is all such a file holds.
+    return bool((as_half(green) == green).all() and (written[:, 1] == as_half(flipped)).all())
+
+
+def _pixel_depth(image, pixels) -> str:
+    """The precision of an image's pixels for messages: `8-bit` for a byte image; for a float buffer
+    `16-bit` when every value is a step of 1/65535 (a 16-bit PNG or TIFF), `16-bit float` when every
+    value is a half, else `32-bit float`."""
+
+    if not image.is_float:
+        return "8-bit"
+    if bool(((pixels >= 0.0) & (pixels <= 1.0)).all()) and bool((np.abs(pixels * 65535.0 - np.rint(pixels * 65535.0)) < 1.0e-3).all()):
+        return "16-bit"
+    if bool((pixels.astype(np.float16).astype(np.float32) == pixels).all()):
+        return "16-bit float"
+    return "32-bit float"
+
+
+def _write_pixels(copy, pixels, target: Path, file_format: str) -> None:
+    """Write `pixels` (float32 `width * height * 4`, the form `image.pixels` takes) with the image
+    `copy` - whose buffer was read once (`_flipped_file`), because an image copy has none until its
+    pixels are read - to `target`, through Blender's image writer, in `file_format`. Raises when
+    Blender cannot write it. Nothing here is exact by reputation: `_flipped_file` reads the file back."""
+
+    copy.pixels.foreach_set(pixels.reshape(-1))
+    copy.update()
+    copy.filepath_raw = str(target)
+    copy.file_format = file_format
+    copy.save()
+
+
+def _flipped_file(image, normal_node, target: Path, path: str, label: str) -> dict[str, str]:
+    """Write `image` with its green channel flipped to `target` (`g' = 1 - g`; red, blue and alpha
+    unchanged) and return the record of the conversion for the report; `path` is the name the library
+    references, `label` starts the refusals.
+
+    The flip goes through Blender's image writer (`_write_pixels`) and is exact or nothing: the
+    written file is read back and compared with the source (`_flipped_exactly`); when it differs, the
+    file is removed and the conversion refused with a message that names the image and its format.
+    Nothing is approximated.
+
+    Measured on Blender 5.4.0 Alpha (c90c5498ec8d): an 8-bit PNG and a 32-bit float EXR are written
+    back exactly; a half-float EXR is written as a 32-bit float EXR, which keeps every value; a 16-bit
+    PNG is not written back exactly - its float buffer gets other values even when the image is only
+    loaded and saved - so a 16-bit PNG is refused in that build. A file of the target's name that
+    already holds this conversion is reused; one with other pixels is refused, not overwritten."""
+
+    width, height = int(image.size[0]), int(image.size[1])
+    if width == 0 or height == 0:
+        raise ConversionError(f"{label}: the image {image.name!r} has no pixels")
+    copy = image.copy()
+    try:
+        original = np.empty(width * height * 4, dtype=np.float32)
+        # Reading the copy's pixels also gives the copy its buffer: an image copy has none until its
+        # pixels are read, and a copy without a buffer cannot be saved.
+        copy.pixels.foreach_get(original)
+        original = original.reshape(-1, 4)
+        flipped = original.copy()
+        flipped[:, 1] = np.float32(1.0) - original[:, 1]
+        written = _decoded(target, width, height, image.colorspace_settings.name)
+        if written is not None and _flipped_exactly(original, written):
+            return _conversion_record(image, normal_node, path)
+        if target.exists():
+            raise ConversionError(
+                f"{label}: {target} exists and does not hold the image {image.name!r} with its green channel "
+                "flipped, so it was not overwritten"
+            )
+        file_format = _converted_format(image)
+        try:
+            _write_pixels(copy, flipped, target, file_format)
+        except (RuntimeError, OSError) as error:
+            target.unlink(missing_ok=True)
+            raise ConversionError(f"{label}: Blender could not write the image {image.name!r} flipped to {target}: {error}") from error
+        written = _decoded(target, width, height, image.colorspace_settings.name)
+        if written is None or not _flipped_exactly(original, written):
+            target.unlink(missing_ok=True)
+            raise ConversionError(
+                f"{label}: the DirectX normal map {image.name!r} ({_pixel_depth(image, original)} {file_format}) was not "
+                f"converted: Blender wrote the flipped image to {target.name}, but reading that file back gives other "
+                "values than the source with its green channel flipped (red, blue and alpha have to be the same), so the "
+                f"file was removed rather than exported lossy. Flip the green channel with an image tool and set the "
+                f"Normal Map node {normal_node.name!r} to OpenGL"
+            )
+    finally:
+        bpy.data.images.remove(copy)
+    return _conversion_record(image, normal_node, path)
+
+
+def _conversion_record(image, normal_node, path: str) -> dict[str, str]:
+    return {
+        "source": _image_origin(image),
+        "target": path,
+        "reason": f"the Normal Map node {normal_node.name!r} reads the image in the DirectX convention, with the green "
+                  "channel pointing down; Aether reads a normal map in the OpenGL convention, so the green channel was "
+                  "flipped (g' = 1 - g) and red, blue and alpha kept",
+    }
+
+
+def _texture_file(source: _Source, texture_dir: Path | None, copy_textures: bool, map_key: str, where: str) -> tuple[str, dict[str, str] | None]:
+    """The path of a map as it is written, and the record of a conversion when the file is not the
+    image's own (else None): a copy under `texture_dir` (relative to the library), or the image's own
+    file. A normal map the Normal Map node reads in the DirectX convention is written as the
+    OpenGL-convention copy `<stem>_opengl.<ext>` with its green channel flipped (`_flipped_file`)."""
 
     image = source.image
     if image.source == "TILED":
@@ -209,13 +571,27 @@ def _texture_file(source: _Source, texture_dir: Path | None, copy_textures: bool
         raise ConversionError(f"image {image.name!r} is a {image.source.lower()}, which a static texture cannot be")
     on_disk = image.source == "FILE" and image.packed_file is None
     if texture_dir is None or not copy_textures:
+        if source.flip_green:
+            raise ConversionError(
+                f"{where}: {map_key}: the Normal Map node {source.node.name!r} reads the image {image.name!r} in the "
+                "DirectX convention, with the green channel pointing down, where Aether reads a normal map in the OpenGL "
+                "convention. The green channel can only be flipped into a new file, which this export does not write: "
+                "it references textures where they are. Export with copied textures, or set the node to OpenGL with an "
+                "image in that convention"
+            )
         if not on_disk:
             raise ConversionError(f"image {image.name!r} exists only inside the .blend file: export copies textures")
         path = Path(bpy.path.abspath(image.filepath, library=image.library))
         if not path.is_file():
             raise ConversionError(f"image {image.name!r}: the file {path} does not exist")
-        return path.as_posix()
+        return path.as_posix(), None
     texture_dir.mkdir(parents=True, exist_ok=True)
+    if source.flip_green:
+        file_format = _converted_format(image)
+        stem = Path(bpy.path.abspath(image.filepath, library=image.library)).stem if on_disk else Path(image.name).stem
+        target = texture_dir / f"{stem}{CONVERTED_SUFFIX}{CONVERTED_EXTENSIONS[file_format]}"
+        path = f"{texture_dir.name}/{target.name}"
+        return path, _flipped_file(image, source.node, target, path, f"{where}: {map_key}")
     if on_disk:
         original = Path(bpy.path.abspath(image.filepath, library=image.library))
         if not original.is_file():
@@ -231,10 +607,30 @@ def _texture_file(source: _Source, texture_dir: Path | None, copy_textures: bool
         target = texture_dir / f"{Path(image.name).stem}.{extension}"
         if not target.exists():
             _write_copy(image, target)
-    return f"{texture_dir.name}/{target.name}"
+    return f"{texture_dir.name}/{target.name}", None
 
 
-def _resolve(socket, key: str, maps: dict, channels: dict) -> None:
+def _image_origin(image) -> str:
+    """Where the export took an image from: its file, or `packed` / `generated` (inside the .blend file)."""
+
+    if image.packed_file is not None:
+        return "packed"
+    if image.source != "FILE":
+        return image.source.lower()
+    return bpy.path.abspath(image.filepath, library=image.library).replace("\\", "/")
+
+
+def _tangent_refusal(key: str, node) -> str:
+    socket = "Geometry Coat Tangent" if key == "geometry_coat_tangent" else "Geometry Tangent"
+    return (
+        f"{key}: {node.bl_idname} feeds the {socket} socket. Blender reads it as a tangent per shading point, a vector "
+        f"at each point of the surface; Aether's map_{key} is a tangent map, a direction in the plane of the texture "
+        "coordinates read from an image through the UV set. The two are not the same thing and there is no conversion, "
+        "so a tangent is not exported (a known limitation, tools/README.md)"
+    )
+
+
+def _resolve(socket, key: str, maps: dict, channels: dict, scale_length: float) -> None:
     """Classify what feeds the OpenPBR input `key`: a map in `maps`, or one image channel in
     `channels` (decided afterwards, when the packed roughness/metalness pair is known)."""
 
@@ -243,6 +639,14 @@ def _resolve(socket, key: str, maps: dict, channels: dict) -> None:
         raise ConversionError(f"{key}: Aether binds no texture to this input; unlink it and set a value")
     upstream = _upstream(socket)
     node = upstream.node
+    if key in TANGENT_INPUTS:
+        raise ConversionError(_tangent_refusal(key, node))
+    if INPUTS[key].unit in LENGTH_UNITS and not length_map_is_exact(key, scale_length):
+        raise ConversionError(
+            f"{key}: a texture of a length. Blender measures the socket in scene units and does not convert a texture, "
+            f"Aether reads map_{key} in {INPUTS[key].unit}; the two agree only when one scene unit is one "
+            f"{INPUTS[key].unit} (the scene's unit scale is {scale_length:g} m)"
+        )
     scale = 1.0
     if node.bl_idname == "ShaderNodeMath" and key == "emission_luminance" and node.operation == "MULTIPLY":
         # The map times the material's scale. Aether keeps the two apart (`emission_luminance` and
@@ -257,13 +661,6 @@ def _resolve(socket, key: str, maps: dict, channels: dict) -> None:
         source = _image_source(node)
         if (upstream.name == "Alpha" and key == "geometry_opacity") or (upstream.name == "Color" and kind == COLOR3):
             maps[f"map_{key}"] = source
-        elif upstream.name == "Color" and kind == VECTOR3:
-            # Blender's tangent sockets take a direction per shading point; Aether's tangent maps
-            # store a direction in the plane of the texture coordinates. Not the same texture.
-            raise ConversionError(
-                f"{key}: an image's Colour feeds a tangent socket. Blender reads it as a direction per "
-                "shading point, an Aether tangent map as a direction in the plane of the texture "
-                "coordinates, so this is not the same texture")
         elif upstream.name == "Color" and kind == FLOAT:
             raise ConversionError(
                 f"{key}: the Colour of an image feeds it directly. Blender takes the luminance of a colour "
@@ -283,9 +680,22 @@ def _resolve(socket, key: str, maps: dict, channels: dict) -> None:
     if node.bl_idname == "ShaderNodeNormalMap" and key in NORMAL_INPUTS:
         if node.space != "TANGENT":
             raise ConversionError(f"{key}: a Normal Map node in {node.space} space has no OpenPBR equivalent")
+        if node.uv_map:
+            raise ConversionError(
+                f"{key}: the Normal Map node {node.name!r} reads the UV layer {node.uv_map!r}. Aether samples every map "
+                "with the mesh's single UV set, so the map is not the same")
+        convention = getattr(node, "convention", OPENGL)  # a file from before the property exists is OpenGL
+        if convention not in (OPENGL, DIRECTX):
+            raise ConversionError(f"{key}: the Normal Map node {node.name!r} is in the {convention!r} convention, neither OpenGL nor DirectX")
         if not math.isclose(node.inputs["Strength"].default_value, 1.0, rel_tol=0.0, abs_tol=1.0e-6):
             raise ConversionError(f"{key}: a Normal Map node with a strength other than 1 has no OpenPBR equivalent")
-        maps[f"map_{key}"] = _image_source(_require_upstream(node.inputs["Color"], f"the Normal Map node feeding {key}").node)
+        # `base` (ORIGINAL / DISPLACED, the latter the default) picks the normal the map is applied to when a
+        # Displacement graph has moved it; without one the displaced normal is the original, and with one the
+        # export already reports that Aether has no displacement. Both positions are accepted.
+        # The OpenGL convention is Aether's; the DirectX convention (green pointing down) is exported through a
+        # copy of the image with its green channel flipped (`_flipped_file`).
+        source = _image_source(_require_upstream(node.inputs["Color"], f"the Normal Map node feeding {key}").node)
+        maps[f"map_{key}"] = _Source(source.image, node, convention == DIRECTX)
         return
     raise ConversionError(f"{key} is driven by {node.bl_idname}, which has no OpenPBR equivalent")
 
@@ -311,22 +721,122 @@ def _float_maps(channels: dict, maps: dict) -> None:
         maps[f"map_{key}"] = source
 
 
-def material_parameters(material, scene, texture_dir: Path | None = None, *, copy_textures: bool = True) -> dict | None:
-    """The Aether parameter table of `material`, or None when its surface is not an OpenPBR node.
+def _material_description_and_tags(material) -> tuple[str, list[str]]:
+    """The material's custom properties `description` (a string) and `tags` (a comma-separated string or a
+    list), read as the exporter reads an object's."""
 
-    Every available input of the node is written out explicitly, in OpenPBR's units. Textures are
+    raw = material.get("description")
+    description = raw.strip() if isinstance(raw, str) else ""
+    raw_tags = material.get("tags")
+    if not raw_tags:
+        return description, []
+    if isinstance(raw_tags, str):
+        return description, [tag.strip() for tag in raw_tags.split(",") if tag.strip()]
+    return description, [str(tag) for tag in raw_tags]
+
+
+def _material_state_warnings(material, where: str, ignored_outputs: list[str]) -> list[str]:
+    """Blender material settings that are no OpenPBR input and that Aether cannot represent, each as a warning
+    that names the material and the setting. DITHERED opacity (the default) is Aether's stochastic
+    `geometry_opacity`; no culling is Aether shading both sides; `BUMP` is the normal map Aether exports - these
+    pass silently."""
+
+    warnings: list[str] = []
+    if material.surface_render_method == "BLENDED":
+        warnings.append(
+            f"{where}: surface_render_method = 'BLENDED' blends the surface over what is behind it. Aether resolves "
+            "geometry_opacity stochastically, as Blender does when DITHERED, and exports the surface that way"
+        )
+    blend_method = getattr(material, "blend_method", None)  # deprecated in 5.4: it follows surface_render_method there
+    if blend_method == "CLIP":
+        warnings.append(
+            f"{where}: blend_method = 'CLIP' with alpha_threshold = {material.alpha_threshold:g} keeps a pixel only above "
+            "the threshold. Aether resolves opacity stochastically and has no threshold"
+        )
+    if material.use_backface_culling:
+        warnings.append(
+            f"{where}: use_backface_culling = True hides the back side of the faces. Aether shades both sides, so the "
+            "surface is exported double-sided"
+        )
+    if material.use_backface_culling_shadow:
+        warnings.append(
+            f"{where}: use_backface_culling_shadow = True hides the back side of the faces from shadow rays. Aether's "
+            "shadow rays see both sides"
+        )
+    if "Displacement" in ignored_outputs and material.displacement_method != "BUMP":
+        warnings.append(
+            f"{where}: displacement_method = {material.displacement_method!r} moves the surface with the displacement "
+            "graph. Aether has no displacement: the surface is exported undisplaced"
+        )
+    if material.use_thickness_from_shadow:
+        warnings.append(
+            f"{where}: use_thickness_from_shadow = True (thickness_mode = {material.thickness_mode!r}) models the thickness "
+            "of the object for its refraction. Aether has no thickness model: transmission is transmission_color, "
+            "transmission_depth and transmission_scatter"
+        )
+    if material.refraction_depth != 0.0:
+        warnings.append(
+            f"{where}: refraction_depth = {material.refraction_depth:g} approximates the object's thickness for two "
+            "refraction events. Aether has no refraction depth: transmission_depth is the OpenPBR input"
+        )
+    return warnings
+
+
+def export_material(
+    material, scene, texture_dir: Path | None = None, *, copy_textures: bool = True
+) -> MaterialExport:
+    """One material as the exporter takes it.
+
+    Every available input of the OpenPBR node is written out explicitly, in OpenPBR's units. Textures are
     copied under `texture_dir` (their paths are relative to the library beside it) or, with
-    `copy_textures=False`, referenced where they are. `scene` supplies the unit scale.
+    `copy_textures=False`, referenced where they are. `scene` supplies the unit scale. A graph without an
+    exact Aether equivalent is `REFUSED` with the message that names the node; nothing is approximated.
+    A normal map the Normal Map node reads in the DirectX convention is copied with its green channel
+    flipped into `<stem>_opengl.<ext>` (`TextureExport.conversion`, and a line in `notices`); a copy that
+    Blender does not write back exactly is refused with the message that names the image and its format.
     """
 
-    node = surface_node(material)
-    if node is None:
-        return None
+    output, link = _surface_link(material)
+    if link is None or link.from_node.bl_idname != SURFACE_NODE or link.from_socket.name != "BSDF":
+        return MaterialExport(
+            SKIPPED, node=link.from_node.name if link else "", node_type=link.from_node.bl_idname if link else ""
+        )
+    node = link.from_node
     where = f"material {material.name!r}"
+    result = MaterialExport(EXPORTED, node.name, node.bl_idname)
+    result.description, result.tags = _material_description_and_tags(material)
+    result.ignored_outputs = [name for name in OUTPUT_GRAPHS if output.inputs[name].links]
+    result.warnings = [
+        f"{where}: the {name} output of the material output is linked. Aether has no {OUTPUT_GRAPHS[name]} graph, it is "
+        "not exported" + (" and a normal map is applied to the undisplaced normal" if name == "Displacement" else "")
+        for name in result.ignored_outputs
+    ]
+    result.warnings += _material_state_warnings(material, where, result.ignored_outputs)
+    for socket in node.inputs:
+        exposing = socket_texture_properties(socket)
+        if exposing:
+            result.warnings.append(
+                f"{where}: the socket {socket.identifier!r} of this Blender carries {', '.join(exposing)}. A texture "
+                "attached to the socket itself is not read yet; only the node graph is exported"
+            )
+    try:
+        result.params, result.textures, result.notices = _parameters(node, scene, texture_dir, copy_textures, where)
+    except ConversionError as error:
+        result.status = REFUSED
+        result.params = None
+        result.textures = []
+        result.notices = []
+        result.refused = [str(error)]
+    return result
+
+
+def _parameters(node, scene, texture_dir: Path | None, copy_textures: bool, where: str):
+    """The Aether parameter table of the OpenPBR `node` and the maps it wrote."""
+
     scale_length = scene_scale_length(scene)
     params: dict[str, object] = {}
     maps: dict[str, _Source] = {}
-    channels: dict[str, tuple[_Source, str]] = {}
+    channels: dict[str, tuple[_Source, str, float]] = {}  # the image, its output, the Multiply constant
     for socket in node.inputs:
         if socket.is_unavailable:
             continue
@@ -337,7 +847,7 @@ def material_parameters(material, scene, texture_dir: Path | None = None, *, cop
                 raise ConversionError(f"{where}: the Blender socket {socket.identifier!r} is not an OpenPBR input")
             continue
         if socket.links:
-            _resolve(socket, key, maps, channels)
+            _resolve(socket, key, maps, channels, scale_length)
             continue
         kind = INPUTS[key].kind
         if kind == FLOAT:
@@ -350,16 +860,52 @@ def material_parameters(material, scene, texture_dir: Path | None = None, *, cop
         else:
             params[key] = bool(socket.default_value)
     _float_maps(channels, maps)
-    for map_key, source in maps.items():
-        params[map_key] = _texture_file(source, texture_dir, copy_textures)
-        params[f"{map_key}_colorspace"] = _colorspace(source.image)
+    # The colour spaces are checked before a file is copied, so a refused map leaves nothing behind.
+    colorspaces = {map_key: _colorspace(source.image) for map_key, source in maps.items()}
+    for map_key, colorspace in colorspaces.items():
+        image = maps[map_key].image
+        if map_is_data(map_key) and colorspace != DATA:
+            raise ConversionError(
+                f"{where}: {map_key} is a data map, which Aether reads as raw numbers, but the image {image.name!r} is in "
+                f"the colour space {image.colorspace_settings.name!r}. Set the image's colour space to Non-Color, or "
+                "Aether would decode the numbers as colours"
+            )
+    textures: list[TextureExport] = []
+    notices: list[str] = []
+    for map_key in sorted(maps):
+        source = maps[map_key]
+        path, conversion = _texture_file(source, texture_dir, copy_textures, map_key, where)
+        params[map_key] = path
+        params[f"{map_key}_colorspace"] = colorspaces[map_key]
+        textures.append(TextureExport(map_key, source.image.name, _image_origin(source.image), path, colorspaces[map_key], conversion))
+        if conversion is not None:
+            # One console line per converted image (the exporter prints the notices).
+            notices.append(
+                f"{where}: {map_key}: the image {source.image.name!r} is read in the DirectX convention by the Normal Map "
+                f"node {source.node.name!r}; its green channel was flipped into {path}, the OpenGL convention Aether reads"
+            )
     if "map_emission_luminance" in maps:
         # Aether: the luminance of a mapped emitter is the material's scale times the map. A linked
         # socket has no value of its own in Blender: the scale is the constant of the Multiply node
         # the input may pass through, or one.
         params["emission_luminance"] = channels["emission_luminance"][2]
     validate_parameters(params, where)
-    return params
+    return params, textures, notices
+
+
+def material_parameters(material, scene, texture_dir: Path | None = None, *, copy_textures: bool = True) -> dict | None:
+    """The Aether parameter table of `material`, or None when its surface is not an OpenPBR node.
+
+    A graph without an exact Aether equivalent raises the refusal. The warnings of the export (material settings
+    Aether cannot represent, ignored outputs) come from `export_material`, which the exporter uses.
+    """
+
+    result = export_material(material, scene, texture_dir, copy_textures=copy_textures)
+    if result.status == SKIPPED:
+        return None
+    if result.status == REFUSED:
+        raise ConversionError(result.refused[0])
+    return dict(result.params)
 
 
 def build_node(tree, params: Mapping[str, object], base_dir: Path, *, scale_length: float = 1.0, flip_v: bool = True):
@@ -407,6 +953,12 @@ def build_node(tree, params: Mapping[str, object], base_dir: Path, *, scale_leng
             name = key[len("map_"):]
             if name in TANGENT_INPUTS:
                 raise ConversionError(f"{key}: Blender's OpenPBR node has no texture-space tangent input; the map cannot be represented")
+            if name in INPUTS and INPUTS[name].unit in LENGTH_UNITS and not length_map_is_exact(name, scale_length):
+                raise ConversionError(
+                    f"{key}: a map of a length, which Aether reads in {INPUTS[name].unit} and Blender's socket takes in "
+                    f"scene units; the graph is exact only when one scene unit is one {INPUTS[name].unit} "
+                    f"(scale_length is {scale_length:g} m)"
+                )
             texture = image_node(str(value), str(params.get(f"{key}_colorspace", "data")))
             if name == "orm":
                 separate = channels_of(texture)

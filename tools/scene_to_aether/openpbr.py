@@ -107,11 +107,12 @@ INPUTS: dict[str, Input] = {
     "geometry_coat_tangent": Input(VECTOR3, None, _UNITLESS, None, None),
 }
 
-# Inputs that take a texture in Aether: the inputs `MaterialKwTables.hpp` binds a map to (the
-# shaders read one bindless slot per input, `GpuMaterial::textureIndices*`). OpenPBR marks more of
-# its inputs texturable than these; a map of any other input is not an Aether key, and the table
-# test pins this set against the C++ keyword tables.
+# Inputs that take a texture in Aether: every input `MaterialKwTables.hpp` binds a map to (the
+# shaders read one bindless slot per input, `GpuMaterial::textureIndices*`). OpenPBR marks every
+# input texturable but its one Boolean; `geometry_thin_walled` has no map, and the table test pins
+# this set against the C++ keyword tables.
 TEXTURABLE = frozenset({
+    # The consumer's original eighteen slots.
     "base_color",
     "base_metalness",
     "specular_roughness",
@@ -129,6 +130,30 @@ TEXTURABLE = frozenset({
     "subsurface_color",
     "subsurface_weight",
     "fuzz_weight",
+    # Every remaining input, in the order of the parameter reference.
+    "base_weight",
+    "base_diffuse_roughness",
+    "specular_weight",
+    "specular_color",
+    "specular_roughness_anisotropy",
+    "specular_ior",
+    "transmission_depth",
+    "transmission_scatter_anisotropy",
+    "transmission_dispersion_scale",
+    "transmission_dispersion_abbe_number",
+    "subsurface_radius",
+    "subsurface_radius_scale",
+    "subsurface_scatter_anisotropy",
+    "coat_color",
+    "coat_roughness",
+    "coat_roughness_anisotropy",
+    "coat_ior",
+    "coat_darkening",
+    "fuzz_color",
+    "fuzz_roughness",
+    "thin_film_weight",
+    "thin_film_thickness",
+    "thin_film_ior",
 })
 
 # Colour spaces (ColorInterop interop IDs) a map is declared in.
@@ -139,7 +164,11 @@ COLORSPACES = frozenset({SRGB, DATA, "lin_rec709_scene", "lin_rec2020_scene", "l
 DATA_COLORS = frozenset({"transmission_scatter", "subsurface_radius_scale"})
 
 
-def _default_colorspace(name: str) -> str:
+def default_colorspace(name: str) -> str:
+    """The colour space a map of the OpenPBR input `name` is declared in when the file does not
+    say: the sRGB Rec.709 encoding for a colour input, `data` for everything else. The same
+    default as `TextureRef` in MaterialDesc.hpp."""
+
     return DATA if INPUTS[name].kind != COLOR3 or name in DATA_COLORS else SRGB
 
 
@@ -259,8 +288,8 @@ def write_material_library(path, materials: Mapping[str, Mapping[str, object]], 
 
 
 __all__ = [
-    "CENTIMETRE", "COLOR3", "COLORSPACES", "DATA", "FLOAT", "INPUTS", "MAP_SLOTS", "MICROMETRE",
-    "NIT", "OPENPBR_VERSION", "SRGB", "TEXTURABLE", "VECTOR3", "ConversionError", "Input",
-    "convert_length", "default_material", "input_of_map", "length_from_metres", "material_table_name",
-    "validate_parameters", "write_material_library",
+    "CENTIMETRE", "COLOR3", "COLORSPACES", "DATA", "DATA_COLORS", "FLOAT", "INPUTS", "MAP_SLOTS",
+    "MICROMETRE", "NIT", "OPENPBR_VERSION", "SRGB", "TEXTURABLE", "VECTOR3", "ConversionError", "Input",
+    "convert_length", "default_colorspace", "default_material", "input_of_map", "length_from_metres",
+    "material_table_name", "validate_parameters", "write_material_library",
 ]

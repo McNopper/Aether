@@ -139,8 +139,13 @@ struct MaterialDesc {
     // ── texture maps (path + source color space) ───────────────────────────
     // A texture attaches to an OpenPBR input: the key is `map_` followed by the input's OpenPBR
     // name, and a bound texture replaces the input's value, as a connected image does in MaterialX.
-    // The one key that is not an input's name is map_orm, a packed texture that stands for two
-    // inputs at once: specular_roughness in G and base_metalness in B.
+    // Every OpenPBR input takes a map except the boolean geometry_thin_walled. The one key that
+    // is not an input's name is map_orm, a packed texture that stands for two inputs at once:
+    // specular_roughness in G and base_metalness in B. The first eighteen slots below are the
+    // historical bindless slots of the consumer; the remaining twenty-three follow, in the order
+    // of the specification. A colour map defaults to the sRGB Rec.709 encoding unless the input
+    // is data (subsurface_radius_scale is a color3 of mean-free-path multipliers, never
+    // color-converted); every other map is data.
     TextureRef map_base_color{"", TextureColorSpace::SrgbRec709Scene};
     TextureRef map_geometry_normal{"", TextureColorSpace::Data};    ///< geometry_normal
     TextureRef map_orm{"", TextureColorSpace::Data};                ///< specular_roughness (G) and base_metalness (B)
@@ -163,6 +168,31 @@ struct MaterialDesc {
     TextureRef map_transmission_scatter{"", TextureColorSpace::Data};
     TextureRef map_emission_luminance{"", TextureColorSpace::Data};
     TextureRef map_fuzz_weight{"", TextureColorSpace::Data};
+    TextureRef map_base_weight{"", TextureColorSpace::Data};
+    TextureRef map_base_diffuse_roughness{"", TextureColorSpace::Data};
+    TextureRef map_specular_weight{"", TextureColorSpace::Data};
+    TextureRef map_specular_color{"", TextureColorSpace::SrgbRec709Scene};
+    TextureRef map_specular_roughness_anisotropy{"", TextureColorSpace::Data};
+    TextureRef map_specular_ior{"", TextureColorSpace::Data};
+    /// A length map stores the texel in the input's OpenPBR unit, like the scalar:
+    /// centimetres for transmission_depth and subsurface_radius, micrometres for thin_film_thickness.
+    TextureRef map_transmission_depth{"", TextureColorSpace::Data};
+    TextureRef map_transmission_scatter_anisotropy{"", TextureColorSpace::Data};
+    TextureRef map_transmission_dispersion_scale{"", TextureColorSpace::Data};
+    TextureRef map_transmission_dispersion_abbe_number{"", TextureColorSpace::Data};
+    TextureRef map_subsurface_radius{"", TextureColorSpace::Data};
+    TextureRef map_subsurface_radius_scale{"", TextureColorSpace::Data}; ///< a color3 of data, see above
+    TextureRef map_subsurface_scatter_anisotropy{"", TextureColorSpace::Data};
+    TextureRef map_coat_color{"", TextureColorSpace::SrgbRec709Scene};
+    TextureRef map_coat_roughness{"", TextureColorSpace::Data};
+    TextureRef map_coat_roughness_anisotropy{"", TextureColorSpace::Data};
+    TextureRef map_coat_ior{"", TextureColorSpace::Data};
+    TextureRef map_coat_darkening{"", TextureColorSpace::Data};
+    TextureRef map_fuzz_color{"", TextureColorSpace::SrgbRec709Scene};
+    TextureRef map_fuzz_roughness{"", TextureColorSpace::Data};
+    TextureRef map_thin_film_weight{"", TextureColorSpace::Data};
+    TextureRef map_thin_film_thickness{"", TextureColorSpace::Data};
+    TextureRef map_thin_film_ior{"", TextureColorSpace::Data};
 };
 
 } // namespace aether

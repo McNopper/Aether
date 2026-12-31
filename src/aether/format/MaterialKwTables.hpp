@@ -87,13 +87,16 @@ template <typename T, std::size_t N> struct KwTable {
 /// Texture map paths (string values): `map_X` → the texture-slot field. Keys
 /// A texture attaches to an OpenPBR input: the key is `map_` followed by the
 /// **verbatim OpenPBR input name** (`map_base_color`, `map_geometry_normal`,
-/// ...). The one key that is not an input's name is `map_orm`, the packed
-/// texture for `specular_roughness` (G) and `base_metalness` (B). A bound
-/// texture replaces the input's value. Foreign-format names (UsdPreviewSurface /
-/// MaterialX /
+/// ...). Every input of OpenPBR Surface 1.1.2 takes a map except the boolean
+/// `geometry_thin_walled`. The one key that is not an input's name is
+/// `map_orm`, the packed texture for `specular_roughness` (G) and
+/// `base_metalness` (B). A bound texture replaces the input's value. Foreign-format names
+/// (UsdPreviewSurface / MaterialX /
 /// Wavefront MTL) are intentionally NOT accepted — files are authored in
-/// OpenPBR.
-inline constexpr KwTable<TextureSlot, 18> texturePathSetters{{
+/// OpenPBR. The first eighteen entries are the consumer's original bindless
+/// slots, in their slot order; the remaining entries follow in the order of
+/// the specification's parameter reference, which continues the slot range.
+inline constexpr KwTable<TextureSlot, 41> texturePathSetters{{
     {"map_base_color", &MaterialDesc::map_base_color},
     {"map_geometry_normal", &MaterialDesc::map_geometry_normal},
     {"map_orm", &MaterialDesc::map_orm},
@@ -112,13 +115,36 @@ inline constexpr KwTable<TextureSlot, 18> texturePathSetters{{
     {"map_transmission_scatter", &MaterialDesc::map_transmission_scatter},
     {"map_emission_luminance", &MaterialDesc::map_emission_luminance},
     {"map_fuzz_weight", &MaterialDesc::map_fuzz_weight},
+    {"map_base_weight", &MaterialDesc::map_base_weight},
+    {"map_base_diffuse_roughness", &MaterialDesc::map_base_diffuse_roughness},
+    {"map_specular_weight", &MaterialDesc::map_specular_weight},
+    {"map_specular_color", &MaterialDesc::map_specular_color},
+    {"map_specular_roughness_anisotropy", &MaterialDesc::map_specular_roughness_anisotropy},
+    {"map_specular_ior", &MaterialDesc::map_specular_ior},
+    {"map_transmission_depth", &MaterialDesc::map_transmission_depth},
+    {"map_transmission_scatter_anisotropy", &MaterialDesc::map_transmission_scatter_anisotropy},
+    {"map_transmission_dispersion_scale", &MaterialDesc::map_transmission_dispersion_scale},
+    {"map_transmission_dispersion_abbe_number", &MaterialDesc::map_transmission_dispersion_abbe_number},
+    {"map_subsurface_radius", &MaterialDesc::map_subsurface_radius},
+    {"map_subsurface_radius_scale", &MaterialDesc::map_subsurface_radius_scale},
+    {"map_subsurface_scatter_anisotropy", &MaterialDesc::map_subsurface_scatter_anisotropy},
+    {"map_coat_color", &MaterialDesc::map_coat_color},
+    {"map_coat_roughness", &MaterialDesc::map_coat_roughness},
+    {"map_coat_roughness_anisotropy", &MaterialDesc::map_coat_roughness_anisotropy},
+    {"map_coat_ior", &MaterialDesc::map_coat_ior},
+    {"map_coat_darkening", &MaterialDesc::map_coat_darkening},
+    {"map_fuzz_color", &MaterialDesc::map_fuzz_color},
+    {"map_fuzz_roughness", &MaterialDesc::map_fuzz_roughness},
+    {"map_thin_film_weight", &MaterialDesc::map_thin_film_weight},
+    {"map_thin_film_thickness", &MaterialDesc::map_thin_film_thickness},
+    {"map_thin_film_ior", &MaterialDesc::map_thin_film_ior},
 }};
 
 /// Texture map color spaces (ColorInterop interop IDs): `map_X_colorspace` →
 /// the same slot + its warning label. Unknown tokens keep the slot's default
 /// and warn (in applyKw) — silently treating a wrong color space as data
 /// would render wrong colors.
-inline constexpr KwTable<ColorSpaceSetter, 18> colorspaceSetters{{
+inline constexpr KwTable<ColorSpaceSetter, 41> colorspaceSetters{{
     {"map_base_color_colorspace", {&MaterialDesc::map_base_color, "map_base_color"}},
     {"map_geometry_normal_colorspace", {&MaterialDesc::map_geometry_normal, "map_geometry_normal"}},
     {"map_orm_colorspace", {&MaterialDesc::map_orm, "map_orm"}},
@@ -137,6 +163,37 @@ inline constexpr KwTable<ColorSpaceSetter, 18> colorspaceSetters{{
     {"map_transmission_scatter_colorspace", {&MaterialDesc::map_transmission_scatter, "map_transmission_scatter"}},
     {"map_emission_luminance_colorspace", {&MaterialDesc::map_emission_luminance, "map_emission_luminance"}},
     {"map_fuzz_weight_colorspace", {&MaterialDesc::map_fuzz_weight, "map_fuzz_weight"}},
+    {"map_base_weight_colorspace", {&MaterialDesc::map_base_weight, "map_base_weight"}},
+    {"map_base_diffuse_roughness_colorspace",
+     {&MaterialDesc::map_base_diffuse_roughness, "map_base_diffuse_roughness"}},
+    {"map_specular_weight_colorspace", {&MaterialDesc::map_specular_weight, "map_specular_weight"}},
+    {"map_specular_color_colorspace", {&MaterialDesc::map_specular_color, "map_specular_color"}},
+    {"map_specular_roughness_anisotropy_colorspace",
+     {&MaterialDesc::map_specular_roughness_anisotropy, "map_specular_roughness_anisotropy"}},
+    {"map_specular_ior_colorspace", {&MaterialDesc::map_specular_ior, "map_specular_ior"}},
+    {"map_transmission_depth_colorspace", {&MaterialDesc::map_transmission_depth, "map_transmission_depth"}},
+    {"map_transmission_scatter_anisotropy_colorspace",
+     {&MaterialDesc::map_transmission_scatter_anisotropy, "map_transmission_scatter_anisotropy"}},
+    {"map_transmission_dispersion_scale_colorspace",
+     {&MaterialDesc::map_transmission_dispersion_scale, "map_transmission_dispersion_scale"}},
+    {"map_transmission_dispersion_abbe_number_colorspace",
+     {&MaterialDesc::map_transmission_dispersion_abbe_number, "map_transmission_dispersion_abbe_number"}},
+    {"map_subsurface_radius_colorspace", {&MaterialDesc::map_subsurface_radius, "map_subsurface_radius"}},
+    {"map_subsurface_radius_scale_colorspace",
+     {&MaterialDesc::map_subsurface_radius_scale, "map_subsurface_radius_scale"}},
+    {"map_subsurface_scatter_anisotropy_colorspace",
+     {&MaterialDesc::map_subsurface_scatter_anisotropy, "map_subsurface_scatter_anisotropy"}},
+    {"map_coat_color_colorspace", {&MaterialDesc::map_coat_color, "map_coat_color"}},
+    {"map_coat_roughness_colorspace", {&MaterialDesc::map_coat_roughness, "map_coat_roughness"}},
+    {"map_coat_roughness_anisotropy_colorspace",
+     {&MaterialDesc::map_coat_roughness_anisotropy, "map_coat_roughness_anisotropy"}},
+    {"map_coat_ior_colorspace", {&MaterialDesc::map_coat_ior, "map_coat_ior"}},
+    {"map_coat_darkening_colorspace", {&MaterialDesc::map_coat_darkening, "map_coat_darkening"}},
+    {"map_fuzz_color_colorspace", {&MaterialDesc::map_fuzz_color, "map_fuzz_color"}},
+    {"map_fuzz_roughness_colorspace", {&MaterialDesc::map_fuzz_roughness, "map_fuzz_roughness"}},
+    {"map_thin_film_weight_colorspace", {&MaterialDesc::map_thin_film_weight, "map_thin_film_weight"}},
+    {"map_thin_film_thickness_colorspace", {&MaterialDesc::map_thin_film_thickness, "map_thin_film_thickness"}},
+    {"map_thin_film_ior_colorspace", {&MaterialDesc::map_thin_film_ior, "map_thin_film_ior"}},
 }};
 
 /// Colour keywords (3-element arrays). Aether records colors verbatim in the

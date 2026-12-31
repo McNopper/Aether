@@ -117,17 +117,16 @@ namespace {
 /// Enforce the one-color-space-per-material rule: every color texture must use
 /// the primaries declared by the material's `colorspace`. Returns the name of
 /// the first offending texture key, or nullopt when consistent.
+///
+/// Every map of the keyword table is checked, so a color map added to the
+/// format is covered the moment it exists (subsurface and transmission maps
+/// were once left out of a hand-written list). Data maps carry no primaries
+/// and pass through primariesMatch.
 [[nodiscard]] std::optional<std::string_view> findGamutMismatch(const MaterialDesc& p) noexcept {
-    const struct {
-        std::string_view key;
-        const TextureRef& ref;
-    } colorMaps[] = {
-        {"map_base_color", p.map_base_color},
-        {"map_emission_color", p.map_emission_color},
-    };
-    for (const auto& m : colorMaps) {
-        if (!m.ref.empty() && !primariesMatch(m.ref.colorSpace, p.inputColorSpace)) {
-            return m.key;
+    for (const auto& [key, slot] : format::texturePathSetters) {
+        const TextureRef& ref = p.*slot;
+        if (!ref.empty() && !primariesMatch(ref.colorSpace, p.inputColorSpace)) {
+            return key;
         }
     }
     return std::nullopt;

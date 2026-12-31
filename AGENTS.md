@@ -59,10 +59,10 @@ them verbatim and the consumer converts to the working colour space.
 - **OpenPBR Surface 1.1.2 verbatim — name, type, default and unit.** Units: `transmission_depth`
   and `subsurface_radius` in centimetres, `thin_film_thickness` in micrometres (0.5 µm default),
   `emission_luminance` in nits. Never add renderer-specific material keys or change a unit/name
-  to match a renderer (18 `map_*` texture keys plus 4 separate vector keys `geometry_normal`,
-  `geometry_tangent`, `geometry_coat_normal`, `geometry_coat_tangent` — vector keys are not map
-  aliases, and `map_specular_roughness` / `map_base_metalness` are real slots Harmonia binds,
-  not ignored keys). `model`, `colorspace`, `description` and `[meta]` are metadata (`[meta]` is
+  to match a renderer (41 `map_*` texture keys, one for every OpenPBR input except the Boolean
+  `geometry_thin_walled`, plus the packed `map_orm`; plus 4 separate vector keys `geometry_normal`,
+  `geometry_tangent`, `geometry_coat_normal`, `geometry_coat_tangent` - vector keys are not map
+  aliases). `model`, `colorspace`, `description` and `[meta]` are metadata (`[meta]` is
   never a material). Full parameter tables: [Material libraries](README.md#material-libraries).
 - **Distance haze (`[haze]`)** is scene transport, not postfx: `density` and `height` must be
   given together (non-negative finite density, positive finite height). Details:

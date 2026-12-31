@@ -1,4 +1,5 @@
 """Verify an unbound Blender mesh receives the explicit OpenPBR default library."""
+import json
 import sys
 import tempfile
 import tomllib
@@ -29,6 +30,8 @@ with tempfile.TemporaryDirectory() as temp:
     # OpenPBR defaults in OpenPBR units, stored verbatim: 1 cm and 0.5 um.
     assert library["openpbr_default"]["subsurface_radius"] == 1.0
     assert library["openpbr_default"]["thin_film_thickness"] == 0.5
+    # No material slot on the mesh: nothing was looked at, so there is no materials report.
+    assert not (output.parent / "default.scene.materials.report.json").exists()
 
     # Mixed valid/empty face assignments must retain both materials and restore the source.
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -55,4 +58,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert len(obj.data.materials) == 2 and obj.data.materials[1] is None
     assert [polygon.material_index for polygon in obj.data.polygons] == original_indices
     assert (mixed_output.parent / "openpbr_default.materials.toml").exists()
+    # The report names the one material a face uses and why it is not in a library: a new Blender
+    # material's surface is the Principled BSDF, not the OpenPBR node.
+    report = json.loads((mixed_output.parent / "mixed.scene.materials.report.json").read_text(encoding="utf-8"))
+    assert [(entry["name"], entry["status"]) for entry in report["materials"]] == [("A", "skipped-non-openpbr")], report
+    assert report["library"] is None
 print("blender_to_aether default and mixed materials: passed")

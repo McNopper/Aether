@@ -86,7 +86,12 @@ directory of the chosen scene file:
    The scene references it from `[camera]`.
 3. One OBJ file per unique mesh, next to the scene.
 4. `<name>.materials.toml` and a `textures/` folder — the materials of the exported meshes whose
-   surface is Blender's OpenPBR Surface node, when "Export OpenPBR Materials" is on.
+   surface is Blender's OpenPBR Surface node, when "Export OpenPBR Materials" is on. The folder holds
+   the textures as copies and, for a normal map in the DirectX convention, the OpenGL-convention copy
+   `<stem>_opengl.<ext>` the library references ([DirectX normal maps](#directx-normal-maps)).
+5. `<name>.materials.report.json` — what the export found about every material it looked at: which it
+   exported, with which maps and which of them it converted, which it refused and why, which it
+   skipped, and what it had to warn about ([OpenPBR materials](#openpbr-materials)).
 
 A material whose surface is another shader (Principled BSDF, a node group, ...) is never converted:
 it is not OpenPBR and may hold arbitrary node graphs. The exporter writes its *name*, and the
@@ -118,7 +123,7 @@ blender --background --python-expr "import sys; sys.path.append('tools'); \
 | `area_light_size` | `world` | `world`: data size × object world scale (what Blender's renderer draws); `data`: the size property unscaled |
 | `source_meters_per_unit` | 1.0 | Unit conversion applied to the content's transforms (a USD stage's `metersPerUnit`); the power of point, spot and Normalize-on area lights is multiplied by its square |
 | `material_libraries` | empty | Comma-separated material-library files to reference |
-| `export_materials` | on | Write `<name>.materials.toml` from the materials whose surface is Blender's OpenPBR node, and copy their textures to `textures/` |
+| `export_materials` | on | Write `<name>.materials.toml` from the materials whose surface is Blender's OpenPBR node, copy their textures to `textures/` (a normal map in the DirectX convention as the flipped `<stem>_opengl.<ext>`, exact or refused), and write `<name>.materials.report.json` with the status, maps, conversions, warnings and refusals of every material looked at |
 | `bake_opacity_micromaps` | off | Bake opacity micromaps with `tools/omm_bake.py` for groups whose resolved material has `map_geometry_opacity` and write `opacity_micromaps` into `[[mesh]]`. Exports material-group `g` lines so each group has its own `g.name`; scenes using them require `VK_KHR_opacity_micromap`. Opacity textures must be 8-bit non-indexed PNGs (other formats are skipped with a warning) |
 | `bake_opacity_micromap_level` | 2 | Subdivision level for `bake_opacity_micromaps` (`0` to `6`) |
 | `render_reference` | `presets/preview.render.toml` | Render preset the scene references |
@@ -188,7 +193,9 @@ Materials are bound by name.
 - An object with more than one slot is exported with `usemtl` lines, so that its OBJ splits into one
   sub-mesh per material. Its node carries `material` (the active material, or the first slot) and
   `materials = { "<usemtl name>" = "<material name>", ... }`, one entry for each `usemtl` name
-  present in the exported OBJ. A slot that no face uses writes no `usemtl` line and gets no entry.
+  present in the exported OBJ. A slot that no face uses writes no `usemtl` line and gets no entry,
+  and its material is neither inspected nor written by the OpenPBR material export
+  ([used slots](#openpbr-materials)).
   The sidecar `.mtl` file that Blender writes is deleted and its `mtllib` line is removed, because
   Aether never imports OBJ material definitions.
 
@@ -196,37 +203,212 @@ Materials are bound by name.
 
 Blender 5.4 and newer ship the OpenPBR Surface node (`ShaderNodeBsdfOpenPBR`). Its sockets are the
 OpenPBR inputs, so the exporter needs no table of its own: `tools/blender_to_aether/openpbr_materials.py`
-reads the node that feeds a material's output through the shared OpenPBR table
-(`tools/scene_to_aether/openpbr.py`, pinned against the loader's keyword tables) and writes every
-parameter with its OpenPBR name, in OpenPBR's unit. A length keeps its physical size: Blender
+reads the node that feeds a material's output — through reroute nodes — through the shared OpenPBR
+table (`tools/scene_to_aether/openpbr.py`, pinned against the loader's keyword tables) and writes
+every parameter with its OpenPBR name, in OpenPBR's unit. A length keeps its physical size: Blender
 measures `transmission_depth` and `subsurface_radius` in scene units and the thin film in
 micrometres, and the export writes centimetres and micrometres. One deviation of Blender's node is
 carried, not corrected: its `subsurface_radius` default of 1 is one scene unit where OpenPBR's 1 is
 one centimetre, so the exported value is what Blender renders.
+
+**Factor sub-sockets.** Blender 5.4.0 Alpha (`c90c5498ec8d`) attaches no texture to an OpenPBR socket:
+`NodeSocketFloatFactor` is the class of the float inputs and exposes only the generic socket RNA,
+`NodeSocketColorFactor` does not exist, and a texture reaches an input through the node graph alone.
+The exporter probes `bpy.types` and every socket's RNA for `texture`, `texture_scale`,
+`texture_rotation`, `texture_translation`, `texture_mapping`, `uv_map`, `interpolation`, `extension`
+and `projection` (`factor_socket_classes`, `socket_texture_properties`); a build that gives a socket
+one of them is reported per socket as not read yet, never ignored. The test script prints the probe's
+result.
 
 What is exact, and is therefore exported:
 
 - an unlinked socket: its value;
 - `geometry_opacity` from the Alpha output of an image; a colour input from its Color output;
 - `geometry_normal` and `geometry_coat_normal` from the Color output through a tangent-space
-  Normal Map node of strength 1;
+  Normal Map node of strength 1 that names no UV layer, in either convention: in the OpenGL
+  convention (the default) the image file is copied as it is; in the DirectX convention the exporter
+  writes the image again with its green channel flipped
+  ([DirectX normal maps](#directx-normal-maps)). Its `base` (Original or Displaced, Displaced by
+  default) is accepted in both positions: it only picks the normal the map is applied to when a
+  Displacement graph has moved it, and without such a graph the two positions give the same normal;
 - a float input from the Red output of a Separate Color node fed by an image;
 - `emission_luminance` from that Red output directly, or through one Multiply node with a
   constant: the map times the material's scale;
 - `specular_roughness` from Green and `base_metalness` from Blue of one image: the packed `map_orm`.
 
-A texture must use the mesh's active render UV layer, and the inputs Aether can texture are the
-ones with a `map_<input>` key. Anything else stops the export before a file is written: the report
-names every material and the node that has no exact equivalent - a Mapping node or a second UV map
-that selects other coordinates, a colour plugged straight into a float socket (Blender takes its
-luminance, an Aether map reads the red channel), a channel other than red, a Normal Map strength
-other than 1, a math node, or a map of an input such as `coat_ior`. Nothing is approximated.
+**Image Texture nodes.** Aether samples every map one way: the mesh's single UV set, no transform, a
+REPEAT wrap, a linear filter, the first layer of the file. So an Image Texture node has to be at the
+defaults a new node has in 5.4.0 Alpha. Refused, naming the node, the image and the setting:
+`texture_mapping` (translation, rotation, scale, vector type, mapping and its axes, clamp),
+`projection` other than Flat, `extension` other than Repeat, `interpolation` other than Linear,
+`color_mapping` (ramp, brightness/contrast/saturation, blend), and an `image_user` that names a
+`layer_name` or `pass_name` of a multilayer image. Not read, because a still image is loaded by its
+literal file name whatever they say (measured on 5.4.0 Alpha: a `FILE` image whose path holds `####`
+does not resolve a frame): the image user's frame, offset, cyclic and auto-refresh settings —
+sequences and movies are refused as sources anyway. A `Vector` input fed by anything but an unnamed
+UV Map node is refused as well: it selects other coordinates.
+
+**Colour spaces.** Aether reads every map but those of the colour inputs as raw numbers (`data`, the
+shared table's `default_colorspace`); `map_orm` is data too. Such a data map must come from an image
+whose colour space is Non-Color: an sRGB or linear-colour image on a data map is refused, naming the
+map and the image. A colour map keeps its image's colour space (`sRGB`, `Non-Color`, `Linear
+Rec.709`, `Linear Rec.2020`, `ACEScg`); any other colour space is refused.
+
+**Maps of lengths.** `transmission_depth`, `subsurface_radius` and `thin_film_thickness` have `map_*`
+keys, but Blender measures their sockets in scene units and converts no texture, while Aether reads
+the map in OpenPBR's unit. Such a map is exported only from a scene whose unit is that length's unit
+(a centimetre scene for the two distances); otherwise it is refused, naming the scene's unit scale.
+
+Anything else stops the export before the scene and the library are written: the error names every
+material and the node that has no exact equivalent - a Mapping node or a second UV map that selects
+other coordinates, a colour plugged straight into a float socket (Blender takes its luminance, an
+Aether map reads the red channel), a channel other than red, a math node, a Normal Map strength other
+than 1 or a Normal Map node in another space, a DirectX normal map Blender's writer does not write
+back exactly (a 16-bit PNG in 5.4.0 Alpha, [DirectX normal maps](#directx-normal-maps)), a map of
+`geometry_thin_walled`. Nothing is approximated. Textures that materials before the refusing one had
+already copied stay in `textures/`.
+
+**Tangent maps are a known limitation.** Blender's `Geometry Tangent` and `Geometry Coat Tangent` are
+vectors per shading point; Aether's `map_geometry_tangent` and `map_geometry_coat_tangent` are tangent
+maps, directions in the plane of the texture coordinates. There is no conversion between the two, so
+anything that feeds these sockets (an image, a Tangent node) is refused with a message that says so.
+
+**Material state is reported, never dropped.** The exporter also reads the material settings that are
+no OpenPBR input. DITHERED opacity (the default; Aether resolves `geometry_opacity` stochastically
+too), no backface culling and the `BUMP` displacement method pass silently. What Aether cannot
+represent is exported the way Aether renders it and reported as a warning on the console
+(`Aether export: material '<name>': ...`) and in the report: `surface_render_method = BLENDED`;
+`blend_method = CLIP` with its `alpha_threshold` (in 5.4 the value follows the render method, so it
+is not reachable there); `use_backface_culling` and its shadow variant; a `displacement_method` other
+than Bump together with a linked Displacement output; `use_thickness_from_shadow` with its
+`thickness_mode`; a non-zero `refraction_depth`. A linked `Volume`, `Displacement` or `Thickness`
+output of the Material Output is a warning too (Aether has no such graph) and is listed under
+`ignored_outputs`.
+
+**Description and tags.** A material's custom property `description` (string) becomes the `description`
+of its material table; `tags` (a comma-separated string or a list) is listed in the report only - the
+format has no tags key.
+
+**Used slots and reroutes.** Only the slots that faces use are inspected and exported, read from the
+evaluated mesh the OBJ is written from and through the object (an object-linked slot counts with its
+own material). A slot no face uses is neither bound nor written, and a broken graph on it does not
+stop the export; a broken graph on a used slot does. A face whose slot is empty or out of range is
+unbound and bound to `openpbr_default` as before. The OpenPBR node is found behind reroute nodes
+between it and the Material Output; another shader behind reroutes is skipped as before.
+
+**The materials report.** `<name>.materials.report.json` is written next to the scene whenever the
+export looked at a material - also when it then stopped, so the refusals are in the file (the scene
+and the library are not written then; textures that materials before the refusing one had copied
+stay in `textures/`), and also when no library came out of it. It is
+written with sorted keys; the same scene gives the same file. The glTF converter writes a report of
+the same name next to its own library; this one is the Blender exporter's, with its own content:
+
+```json
+{
+  "blender": "5.4.0 Alpha (c90c5498ec8d)",
+  "generator": "blender_to_aether/1.7.0",
+  "library": null,
+  "material_model": "OpenPBR Surface 1.1.2",
+  "materials": [
+    {
+      "description": "Blue paint",
+      "name": "Paint",
+      "node": "OpenPBR BSDF",
+      "node_type": "ShaderNodeBsdfOpenPBR",
+      "status": "exported",
+      "tags": [
+        "hero",
+        "blue"
+      ],
+      "textures": [
+        {
+          "colorspace": "data",
+          "image": "albedo.png",
+          "map": "map_base_color",
+          "path": "textures/albedo.png",
+          "source": "C:/scene/src/albedo.png"
+        },
+        {
+          "colorspace": "data",
+          "conversion": {
+            "reason": "the Normal Map node 'Normal Map' reads the image in the DirectX convention, with the green channel pointing down; Aether reads a normal map in the OpenGL convention, so the green channel was flipped (g' = 1 - g) and red, blue and alpha kept",
+            "source": "C:/scene/src/normal_dx.png",
+            "target": "textures/normal_dx_opengl.png"
+          },
+          "image": "normal_dx.png",
+          "map": "map_geometry_normal",
+          "path": "textures/normal_dx_opengl.png",
+          "source": "C:/scene/src/normal_dx.png"
+        }
+      ]
+    },
+    {
+      "name": "Supplied",
+      "node": "Principled BSDF",
+      "node_type": "ShaderNodeBsdfPrincipled",
+      "status": "skipped-non-openpbr"
+    },
+    {
+      "name": "Broken",
+      "node": "OpenPBR BSDF",
+      "node_type": "ShaderNodeBsdfOpenPBR",
+      "refused": [
+        "ShaderNodeMapping selects the texture coordinates: a texture uses the active render UV layer"
+      ],
+      "status": "refused"
+    }
+  ],
+  "scene": "demo.scene.toml"
+}
+```
+
+(The scene of the example stopped at `Broken`, so no library was written.) `status` is `exported`,
+`refused` (the graph has no exact equivalent; `refused` holds the message) or `skipped-non-openpbr`
+(another shader, or nothing, feeds the surface; `node` and `node_type` name it). An exported material
+lists its `textures` - the `map` key, the Blender `image`, its `source` file (or `packed` /
+`generated`), the `path` written and the colour space; a texture whose written file is not the image's
+own carries its `conversion` with the `source`, the `target` and the `reason` (the OpenGL-convention
+copy of a DirectX normal map, [above](#directx-normal-maps)); `warnings`, `ignored_outputs`,
+`description` and `tags` are present when there are any. `library` names the library only when it was
+written.
 
 `build_node` is the other direction, for tools that show an Aether material in Blender: it builds
 the node and its textures from a parameter table. Aether numbers the rows of an image from `v = 0`
 and Blender from `v = 1`; the default `flip_v=True` flips V through a Mapping node, which is right
 for a mesh imported from an Aether OBJ as it is. A tangent map (`map_geometry_tangent`,
 `map_geometry_coat_tangent`) has no counterpart in the node and is refused.
+
+#### DirectX normal maps
+
+Aether and Harmonia read a tangent-space normal map in the OpenGL convention, with the green channel
+pointing up; a Normal Map node set to `convention = 'DIRECTX'` reads its image with the green channel
+pointing down. The exporter does not refuse such a map: it copies the image with the green channel
+flipped (`g' = 1 - g`; `255 - g` for an 8-bit image) into `textures/<stem>_opengl.<ext>` next to the
+copied textures - an image `normal_dx.png` becomes `normal_dx_opengl.png` in that folder - and the
+library references that file. Red, blue and alpha are not touched, and the source file and Blender's
+image stay as they are. The file is written through Blender's image writer in the image's own format
+where that keeps the pixels: an 8-bit image as an 8-bit PNG (whatever its file is - the decoded bytes
+are the image), a 32-bit float EXR as a 32-bit float EXR, a half-float EXR as a 32-bit float EXR
+(every value kept, the file twice the size).
+
+The conversion is **exact or refused**: the exporter reads the written file back and compares it with
+the source at the precision of the data (the steps of an 8- or 16-bit image, the halves of a
+half-float file, the floats of a float file); when they differ, the file is removed and the export
+stops with a message that names the image and its format. Measured on Blender 5.4.0 Alpha
+(`c90c5498ec8d`), that is the case for a **16-bit PNG**: Blender loads it as a float buffer and its
+PNG writer does not write that buffer back exactly (other values even when the image is only loaded
+and saved), so a 16-bit PNG normal map in the DirectX convention is refused - flip it with an image
+tool and set the node to OpenGL. The test script measures the writer first and expects the conversion
+or the refusal accordingly.
+
+Every converted map is one console line (`Aether export: material '<name>': map_geometry_normal: the
+image '<image>' is read in the DirectX convention by the Normal Map node '<node>'; its green channel
+was flipped into textures/<stem>_opengl.<ext>, the OpenGL convention Aether reads`) and a
+`conversion` record on its texture in the materials report ([above](#openpbr-materials)). A file of
+the target's name that already holds the conversion is reused; one with other pixels is refused, not
+overwritten. A DirectX map cannot be exported with textures referenced in place
+(`copy_textures=False`): there is nowhere to write the flipped file, which is refused, naming the node
+and the image.
 
 ### Animation export
 
@@ -1084,21 +1266,39 @@ The opacity-micromap script (`test_blender_omm.py`) exports single-material, two
 cut-out fixtures with `bake_opacity_micromaps` on and off: it checks that the default export is
 unchanged, that `opacity_micromaps` keys equal ObjImporter `g.name` sub-mesh labels and match
 `[[group]]` / `.omm` groups, that `omm_bake.py --check` re-bakes without drift, that non-PNG opacity
-textures are skipped with a warning without failing the export, and that `aether-validate` (when
-built under `build/`) accepts both scenes.
+textures are skipped with a warning without failing the export, that the materials report lists every
+material the faces use as exported with its maps, and that `aether-validate` (when built under
+`build/`) accepts both scenes.
 
 The camera script checks horizontal, vertical and automatic sensor fit over landscape, square and
 portrait aspects, the sourced OpenPBR title-camera numbers, and invalid-aspect rejection. The default
 script exports an unbound mesh through the real operator and parses both the scene binding and the
-explicit OpenPBR default library.
+explicit OpenPBR default library; it also checks that the materials report is written only when a
+material was looked at and names a non-OpenPBR material as `skipped-non-openpbr`.
 
 The OpenPBR material script needs Blender 5.4 Alpha or newer (never 5.3 or earlier) and runs no render. Its oracles are the
 specification and the node itself: every available socket of the node is an OpenPBR 1.1.2 input of
-the right kind and default; a parameter table built with the node and exported again is the same
-table; 2 cm and 0.35 um are the same physical lengths in a metre scene and in a centimetre scene;
-nine node graphs that are not exact are refused, each refusal naming its node; and through the real
-operator, the library is written with its textures copied and referenced by the scene, nothing is
-written when the option is off, and an inexact graph cancels the export before a file is written.
+the right kind and default; the capability probe finds no factor sub-socket in this build and is
+checked against a socket that exposes one; a parameter table built with the node and exported again
+is the same table; 2 cm and 0.35 um are the same physical lengths in a metre scene and in a
+centimetre scene; 35 node graphs that are not exact are refused, each refusal naming its node (the
+graph shapes, 16 Image Texture settings, a Normal Map node on a named UV layer, sRGB and
+linear-colour images on data maps, maps of lengths, tangents), and a DirectX normal map referenced in
+place is refused because there is nowhere to write the flipped file; Blender material settings and
+linked Volume/Displacement/Thickness outputs are warnings that name the material; and through the
+real operator, the library is written with a material's `description`, its textures copied and
+referenced by the scene, the report lists every material with its status and maps and is the same for
+the same scene, an OpenPBR node is found behind reroutes, only the slots faces use are inspected,
+nothing is written when the option is off, an inexact graph on a used slot cancels the export before
+the scene and the library are written, leaving a report that holds the refusal. A Normal Map node in
+the DirectX convention is judged without Blender: the script writes its own PNG (zlib) and EXR files,
+exports, decodes the converted `textures/<stem>_opengl.<ext>` with its own readers and compares every
+pixel - an 8-bit PNG (`G == 255 - G0`), a 32-bit float EXR and a half-float EXR (`G == 1 - G0` within
+the precision of the file; red, blue and alpha the same) are converted, the library references the
+converted file, the report carries the `conversion` and the console one line per converted map; the
+same image in the OpenGL convention is copied byte-identical (SHA-256) with no conversion; a 16-bit
+PNG is converted or refused naming the image and the format, as the build's writer measures (refused
+on 5.4.0 Alpha).
 
 ## Repository checks
 

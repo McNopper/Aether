@@ -1051,7 +1051,22 @@ A library with textures is built on these conventions of the renderers:
 - `v = 0` is the first row of an image file, and nothing flips the image. Blender unwraps a face
   with `v = 0` at the bottom, so a picture on such a face is vertically mirrored in a render; see
   [tools/README.md](tools/README.md#blender-scene-exporter-blender_to_aether).
-- `map_orm` carries roughness in G and metalness in B; its R channel is not read.
+- Every OpenPBR input takes a map except the Boolean `geometry_thin_walled`. The key is `map_`
+  followed by the input's name; a bound map replaces the value of its input at the shaded point,
+  as a connected image does in MaterialX.
+- A float input reads the red channel of its map, a color3 input its RGB channels; the green and
+  blue of a float input's map are not read. `map_orm` is the one packed key: roughness in G,
+  metalness in B, its R channel is not read.
+- A map of a length input stores the texel in the input's OpenPBR unit, like the scalar:
+  centimetres for `map_transmission_depth` and `map_subsurface_radius`, micrometres for
+  `map_thin_film_thickness`.
+- A texel outside the range of its input gets the treatment the scalar table below gives that
+  input: the [0, 1] inputs are saturated, `specular_weight` and `transmission_dispersion_scale`
+  are raised to 0, the two scatter anisotropies are clamped to [-1, 1], the three IORs and the
+  Abbe number are raised to 1. `map_orm`, `map_specular_roughness` and `map_base_metalness` are
+  taken as read, as they always were (the BSDF clamps roughness itself).
+- A colour map defaults to the sRGB Rec.709 encoding, every other map to `data`; a key with the
+  suffix `_colorspace` declares another space (table below). Data maps are never decoded.
 - Every map is sampled at mip level 0, so fine detail aliases at a distance.
 - A sub-mesh of a mesh without texture coordinates samples the texel at `(0, 0)` of each map.
 - Without `map_geometry_tangent`, anisotropy follows the `u` direction of the texture coordinates.
@@ -1129,30 +1144,54 @@ the shading normal and an authored tangent starts the anisotropy frame.
 | `geometry_coat_tangent` | `[0, 0, 0]` | World-space coat tangent vector input |
 
 Texture maps. Each key is a file path; a key with the suffix `_colorspace` declares the colour
-space of that map. There are 18 `map_*` keys (`texturePathSetters` in `MaterialKwTables.hpp`):
-`map_` plus the OpenPBR input name, with `map_orm` the one packed exception. The vector keys
-above are separate keys, not texture-path aliases.
+space of that map. There are 41 `map_*` keys (`texturePathSetters` in `MaterialKwTables.hpp`):
+`map_` plus the OpenPBR input name for every input but the Boolean `geometry_thin_walled`, with
+`map_orm` the one packed exception. The vector keys above are separate keys, not texture-path
+aliases. The rows are in the consumer's bindless slot order (slots 0–40).
 
 | Key | OpenPBR input | Default colour space |
 |-----|------------------------------|----------------------|
-| `map_base_color` | | `srgb_rec709_scene` |
+| `map_base_color` | `base_color` | `srgb_rec709_scene` |
 | `map_geometry_normal` | `geometry_normal` | `data` |
-| `map_orm` | | `data` |
-| `map_specular_roughness` | | `data` |
-| `map_base_metalness` | | `data` |
-| `map_emission_color` | | `srgb_rec709_scene` |
+| `map_orm` | `specular_roughness` (G), `base_metalness` (B) | `data` |
+| `map_emission_color` | `emission_color` | `srgb_rec709_scene` |
 | `map_geometry_coat_normal` | `geometry_coat_normal` | `data` |
 | `map_geometry_tangent` | `geometry_tangent` | `data` |
 | `map_geometry_coat_tangent` | `geometry_coat_tangent` | `data` |
-| `map_geometry_opacity` | | `data` |
-| `map_coat_weight` | | `data` |
-| `map_transmission_weight` | | `data` |
-| `map_subsurface_color` | | `srgb_rec709_scene` |
-| `map_subsurface_weight` | | `data` |
-| `map_transmission_color` | | `srgb_rec709_scene` |
-| `map_transmission_scatter` | | `data` |
-| `map_emission_luminance` | | `data` |
-| `map_fuzz_weight` | | `data` |
+| `map_geometry_opacity` | `geometry_opacity` | `data` |
+| `map_coat_weight` | `coat_weight` | `data` |
+| `map_transmission_weight` | `transmission_weight` | `data` |
+| `map_subsurface_color` | `subsurface_color` | `srgb_rec709_scene` |
+| `map_subsurface_weight` | `subsurface_weight` | `data` |
+| `map_transmission_color` | `transmission_color` | `srgb_rec709_scene` |
+| `map_transmission_scatter` | `transmission_scatter` | `data` |
+| `map_emission_luminance` | `emission_luminance` | `data` |
+| `map_fuzz_weight` | `fuzz_weight` | `data` |
+| `map_specular_roughness` | `specular_roughness` | `data` |
+| `map_base_metalness` | `base_metalness` | `data` |
+| `map_base_weight` | `base_weight` | `data` |
+| `map_base_diffuse_roughness` | `base_diffuse_roughness` | `data` |
+| `map_specular_weight` | `specular_weight` | `data` |
+| `map_specular_color` | `specular_color` | `srgb_rec709_scene` |
+| `map_specular_roughness_anisotropy` | `specular_roughness_anisotropy` | `data` |
+| `map_specular_ior` | `specular_ior` | `data` |
+| `map_transmission_depth` | `transmission_depth` (centimetres) | `data` |
+| `map_transmission_scatter_anisotropy` | `transmission_scatter_anisotropy` | `data` |
+| `map_transmission_dispersion_scale` | `transmission_dispersion_scale` | `data` |
+| `map_transmission_dispersion_abbe_number` | `transmission_dispersion_abbe_number` | `data` |
+| `map_subsurface_radius` | `subsurface_radius` (centimetres) | `data` |
+| `map_subsurface_radius_scale` | `subsurface_radius_scale` | `data` |
+| `map_subsurface_scatter_anisotropy` | `subsurface_scatter_anisotropy` | `data` |
+| `map_coat_color` | `coat_color` | `srgb_rec709_scene` |
+| `map_coat_roughness` | `coat_roughness` | `data` |
+| `map_coat_roughness_anisotropy` | `coat_roughness_anisotropy` | `data` |
+| `map_coat_ior` | `coat_ior` | `data` |
+| `map_coat_darkening` | `coat_darkening` | `data` |
+| `map_fuzz_color` | `fuzz_color` | `srgb_rec709_scene` |
+| `map_fuzz_roughness` | `fuzz_roughness` | `data` |
+| `map_thin_film_weight` | `thin_film_weight` | `data` |
+| `map_thin_film_thickness` | `thin_film_thickness` (micrometres) | `data` |
+| `map_thin_film_ior` | `thin_film_ior` | `data` |
 
 - The effective emission luminance is `emission_luminance * map_emission_luminance`. This preserves
   OpenPBR's unbounded HDR range when a converter normalizes a derived map and stores its scale in
@@ -1161,12 +1200,15 @@ above are separate keys, not texture-path aliases.
   alpha-test threshold: the opacity is the coverage, resolved stochastically by the renderers.
 - The `<key>_colorspace` tokens are `data`, `srgb_rec709_scene`, `lin_rec709_scene`,
   `lin_rec2020_scene` and `lin_ap1_scene`. An unknown token keeps the default and prints a warning on stderr.
-- One material uses one set of primaries: the colour maps `map_base_color` and `map_emission_color`
-  must have the same primaries as the material's `colorspace` (an sRGB encoding with Rec.709
-  primaries matches `lin_rec709_scene`). A material that mixes them is skipped with a warning.
-  Data maps carry no primaries and are exempt.
-- Harmonia loads and binds all 18 map slots listed above (`SceneLoader` slots 0–17). The shared
-  shader `Harmonia/shaders/surface.slang` applies all 18 on ray-traced paths: `map_specular_roughness` and
+- One material uses one set of primaries: every colour map (`map_base_color`, `map_emission_color`,
+  `map_subsurface_color`, `map_transmission_color`, `map_specular_color`, `map_coat_color`,
+  `map_fuzz_color`) must have the same primaries as the material's `colorspace` (an sRGB encoding
+  with Rec.709 primaries matches `lin_rec709_scene`). A material that mixes them is skipped with a
+  warning. The check covers every map that declares a colour space; data maps carry no primaries
+  and are exempt, including the color3 inputs that are data (`map_transmission_scatter`,
+  `map_subsurface_radius_scale`).
+- Harmonia loads and binds all 41 map slots listed above (`SceneLoader` slots 0–40). The shared
+  shader `Harmonia/shaders/surface.slang` applies all 41 on ray-traced paths: `map_specular_roughness` and
   `map_base_metalness` replace the roughness and metalness of `map_orm` when bound after it.
   `map_orm` is the packed alternative (roughness in G, metalness in B), not a replacement for
   the per-input maps.

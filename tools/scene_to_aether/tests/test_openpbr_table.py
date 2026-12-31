@@ -52,15 +52,40 @@ def main() -> int:
     for name, value in table_defaults.items():
         expect(DEFAULT_VALUES[name] == value, f"{name}: defaults module {DEFAULT_VALUES[name]!r}, table {value!r}")
 
-    # The map keys are the C++ loader's texture keys: the same eighteen, each named after its input.
+    # The map keys are the C++ loader's texture keys: the same forty-one, each named after its input
+    # (map_orm the one packed exception), and every input but the Boolean has one. clang-format wraps
+    # the long entries, so the patterns tolerate any whitespace between the key and its target.
     header = (ROOT / "src" / "aether" / "format" / "MaterialKwTables.hpp").read_text(encoding="utf-8")
-    cpp_keys = re.findall(r'\{"(map_\w+)", &MaterialDesc::', header)
-    cpp_colorspaces = [key[: -len("_colorspace")] for key in re.findall(r'\{"(map_\w+_colorspace)", \{', header)]
-    expect(len(cpp_keys) == 18 and sorted(cpp_keys) == sorted(cpp_colorspaces), "the C++ path and colorspace tables do not pair")
+    cpp_keys = re.findall(r'\{"(map_\w+)",\s*&MaterialDesc::', header)
+    cpp_colorspaces = [key[: -len("_colorspace")] for key in re.findall(r'\{"(map_\w+_colorspace)",\s*\{', header)]
+    expect(len(cpp_keys) == 41 and sorted(cpp_keys) == sorted(cpp_colorspaces), "the C++ path and colorspace tables do not pair")
     expect(sorted(openpbr.MAP_SLOTS) == sorted(cpp_keys), f"table maps {sorted(openpbr.MAP_SLOTS)} != C++ {sorted(cpp_keys)}")
+    expect(set(openpbr.INPUTS) - {"geometry_thin_walled"} == openpbr.TEXTURABLE, "every input but the Boolean takes a map")
+    expect(len(openpbr.MAP_SLOTS) == 41, f"{len(openpbr.MAP_SLOTS)} map keys, not 41")
     expect(all(openpbr.input_of_map(f"map_{name}") == name for name in openpbr.TEXTURABLE), "map_<input> -> input")
     expect(openpbr.input_of_map("map_orm") == "orm" and openpbr.input_of_map("emission_as_light_source") is None, "map_orm and a non-map")
     expect("orm" not in openpbr.INPUTS and not ({"specular_roughness", "base_metalness"} - openpbr.TEXTURABLE), "the packed map's two inputs")
+    expect("map_geometry_thin_walled" not in openpbr.MAP_SLOTS, "the Boolean geometry_thin_walled has no map")
+
+    # The default colour space of every map is the same in Python and in the C++ TextureRef: sRGB
+    # Rec.709 for a colour input, data for every other input and for the two color3 inputs that are
+    # data (transmission_scatter, subsurface_radius_scale).
+    desc = (ROOT / "src" / "aether" / "types" / "MaterialDesc.hpp").read_text(encoding="utf-8")
+    cpp_defaults = dict(re.findall(r'TextureRef (map_\w+)\{"", TextureColorSpace::(\w+)\}', desc))
+    tokens = {"Data": openpbr.DATA, "SrgbRec709Scene": openpbr.SRGB}
+    expect(sorted(cpp_defaults) == sorted(openpbr.MAP_SLOTS), f"C++ TextureRef defaults {sorted(cpp_defaults)} cover every map key")
+    for map_key, input_name in openpbr.MAP_SLOTS.items():
+        if input_name == "orm":
+            continue  # the packed map has no input; its C++ default is pinned with the data maps below
+        expect(tokens.get(cpp_defaults.get(map_key, "")) == openpbr.default_colorspace(input_name),
+               f"{map_key}: C++ default {cpp_defaults.get(map_key)}, table {openpbr.default_colorspace(input_name)}")
+    expect(cpp_defaults.get("map_orm") == "Data", "map_orm is a data map")
+    for input_name in ("base_color", "emission_color", "subsurface_color", "transmission_color",
+                       "specular_color", "coat_color", "fuzz_color"):
+        expect(openpbr.default_colorspace(input_name) == openpbr.SRGB, f"{input_name} is a colour map")
+    for input_name in ("transmission_scatter", "subsurface_radius_scale", "base_weight", "specular_ior",
+                       "coat_ior", "thin_film_thickness", "geometry_normal"):
+        expect(openpbr.default_colorspace(input_name) == openpbr.DATA, f"{input_name} is a data map")
 
     # Lengths change their unit only through the two conversions, and by the physical length.
     expect(math.isclose(openpbr.convert_length("transmission_depth", 2.0, "m"), 0.02, rel_tol=1.0e-12), "2 cm are 0.02 m")
@@ -83,13 +108,22 @@ def main() -> int:
             "map_orm": "orm.png", "map_geometry_normal": "n.png", "map_specular_roughness": "r.png", "map_base_metalness": "m.png",
             "geometry_normal": [0.0, 0.6, 0.8], "geometry_tangent": [0.0, 0.0, 0.0]}
     openpbr.validate_parameters(good)
+    # The maps of the inputs that had none: a path, and their colour-space key with its default.
+    every_map = {f"map_{name}": f"{name}.png" for name in sorted(openpbr.TEXTURABLE)}
+    every_map.update({f"map_{name}_colorspace": openpbr.default_colorspace(name) for name in sorted(openpbr.TEXTURABLE)})
+    every_map["map_orm"] = "orm.png"
+    openpbr.validate_parameters({**openpbr.default_material(), **every_map})
+    openpbr.validate_parameters({"map_specular_color": "spec.png", "map_specular_color_colorspace": "lin_rec2020_scene",
+                                 "map_subsurface_radius_scale": "radius.png", "map_subsurface_radius_scale_colorspace": "data",
+                                 "map_thin_film_ior": "ior.exr"})
     for key, value in (
         ("emission_as_light_source", True), ("map_normal", "old.png"), ("map_opacity", "old.png"), ("specular_roughnes", 0.5),
-        ("map_coat_ior", "x.png"), ("map_orm_colorspace", "srgb"), ("map_base_color_colorspace", "lin_rec709_scene_x"),
+        ("map_geometry_thin_walled", "x.png"), ("map_orm_colorspace", "srgb"), ("map_base_color_colorspace", "lin_rec709_scene_x"),
         ("map_base_color", ""), ("base_metalness", 1.5), ("coat_ior", 0.0), ("transmission_scatter_anisotropy", -1.5),
         ("geometry_thin_walled", 1), ("geometry_thin_walled", 1.0), ("base_color", [1.0, 1.0]), ("base_color", "red"),
         ("specular_ior", float("nan")), ("base_weight", float("inf")), ("geometry_tangent", [1.0, 0.0]),
         ("emission_luminance", -5.0), ("subsurface_radius", -1.0), ("map_geometry_opacity_colorspace", "palette"),
+        ("map_specular_color", 1.0), ("map_specular_color_colorspace", 1.0), ("map_subsurface_radius_scale_colorspace", "srgb"),
     ):
         try:
             openpbr.validate_parameters({**openpbr.default_material(), key: value}, "material 'X'")
@@ -100,7 +134,10 @@ def main() -> int:
     openpbr.validate_parameters({"geometry_normal": [0.0, 0.0, 0.0], "specular_ior": 1.0})  # the unperturbed vector; an IOR of 1
 
     # A written library is the table it was written from.
-    materials = {"Plain": dict(openpbr.default_material()), "Name needs \"quotes\"": {"base_color": [0.1, 0.2, 0.3], "transmission_depth": 2.0}}
+    materials = {"Plain": dict(openpbr.default_material()), "Name needs \"quotes\"": {"base_color": [0.1, 0.2, 0.3], "transmission_depth": 2.0},
+                 "Textured": {"map_coat_color": "coat.png", "map_coat_color_colorspace": "srgb_rec709_scene",
+                              "map_specular_ior": "ior.png", "map_subsurface_radius": "radius.exr",
+                              "map_emission_luminance": "lum.png", "emission_luminance": 4.0}}
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "lib.materials.toml"
         openpbr.write_material_library(path, materials)
