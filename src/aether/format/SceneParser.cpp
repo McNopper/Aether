@@ -14,15 +14,12 @@
 
 #include "aether/format/NodeGraph.hpp"
 #include "aether/format/SceneAnimator.hpp"
+#include "aether/format/SceneSettings.hpp"
 #include "aether/format/toml_readers.hpp"
 
 namespace aether {
-namespace {
 
-// ── TOML value readers ─────────────────────────────────────────────────────
-
-/// Read a quaternion stored on disk as [qx, qy, qz, qw] into a slang-math (x,y,z,w) quat.
-[[nodiscard]] std::optional<Quat> asQuat(const toml::node& n) {
+std::optional<Quat> asQuat(const toml::node& n) {
     const toml::array* arr = n.as_array();
     if (arr == nullptr || arr->size() != 4) {
         return std::nullopt;
@@ -37,189 +34,11 @@ namespace {
     return Quat{static_cast<float>(*qx), static_cast<float>(*qy), static_cast<float>(*qz), static_cast<float>(*qw)};
 }
 
-/// Resolve a `scale` value: a single number (uniform) or a 3-element array.
-[[nodiscard]] std::optional<Vec3> asScale(const toml::node& n) {
-    if (const auto s = n.value<double>()) {
-        const auto scale = static_cast<float>(*s);
-        return Vec3{scale, scale, scale};
-    }
-    return asVec3(n);
-}
+namespace {
 
-/// Parse Euler rotation (rotate_x, rotate_y, rotate_z in degrees) from a TOML table.
-/// Composed in XYZ order: q = qz * qy * qx. Returns nullopt if no Euler angles present.
-[[nodiscard]] std::optional<Quat> parseEulerRotation(const toml::table& tbl) {
-    const auto rxDeg = tbl["rotate_x"].value<double>();
-    const auto ryDeg = tbl["rotate_y"].value<double>();
-    const auto rzDeg = tbl["rotate_z"].value<double>();
-    if (!rxDeg && !ryDeg && !rzDeg) {
-        return std::nullopt;
-    }
-    const auto qx = sm::angleAxis(sm::radians(static_cast<float>(rxDeg.value_or(0.0))), Vec3{1.0F, 0.0F, 0.0F});
-    const auto qy = sm::angleAxis(sm::radians(static_cast<float>(ryDeg.value_or(0.0))), Vec3{0.0F, 1.0F, 0.0F});
-    const auto qz = sm::angleAxis(sm::radians(static_cast<float>(rzDeg.value_or(0.0))), Vec3{0.0F, 0.0F, 1.0F});
-    return qz * qy * qx;
-}
-
-// ── Section appliers ────────────────────────────────────────────────────────
-// Each applies only the keys present in @p tbl, so a referenced base file can be
-// applied first and an inline table applied on top to override individual keys.
-
-/// Parse the shared TRS keys (translate, rotate/[Euler], scale) from @p tbl.
-/// Used identically by geometry blocks and the camera block — a camera's
-/// placement is a plain transform, exactly like a mesh instance's; only the
-/// keys actually present in @p tbl are written.
-void parseTRS(const toml::table& tbl,
-              std::optional<Vec3>& translation,
-              std::optional<Quat>& rotation,
-              std::optional<Vec3>& scale) {
-    if (const auto* t = tbl.get("translate")) {
-        if (const auto p = asVec3(*t)) {
-            translation = *p;
-        }
-    }
-    if (const auto* r = tbl.get("rotate")) {
-        if (const auto q = asQuat(*r)) {
-            rotation = *q;
-        }
-    } else if (const auto euler = parseEulerRotation(tbl)) {
-        rotation = *euler;
-    }
-    if (const auto* s = tbl.get("scale")) {
-        scale = asScale(*s).value_or(Vec3{1.0F, 1.0F, 1.0F});
-    }
-}
-
-void applyCamera(const toml::table& cam, SceneDesc& desc) {
-    parseTRS(cam, desc.camera.translation, desc.camera.rotation, desc.camera.scale);
-
-    // Camera-from-node (ANI8): bound against the completed [[node]] graph in
-    // parse() - the settings sections parse before the node array.
-    if (const auto node = cam["node"].value<std::string>()) {
-        desc.camera.nodeId = *node;
-    }
-
-    if (const auto vfov = cam["vertical_field_of_view"].value<double>()) {
-        desc.camera.vfov = static_cast<float>(*vfov);
-    }
-    if (const auto ev = cam["ev100"].value<double>()) {
-        desc.camera.ev100 = static_cast<float>(*ev);
-    }
-    if (const auto exposure = cam["exposure_compensation_ev"].value<double>()) {
-        desc.camera.exposureCompensationEv = static_cast<float>(*exposure);
-    }
-    if (const auto radius = cam["lens_radius"].value<double>()) {
-        desc.camera.lensRadius = static_cast<float>(*radius);
-    }
-    if (const auto focus = cam["focus_distance"].value<double>()) {
-        desc.camera.focusDistance = static_cast<float>(*focus);
-    }
-}
-
-void applyRender(const toml::table& render, SceneDesc& desc) {
-    if (const auto v = render["samples_per_pixel"].value<std::int64_t>()) {
-        desc.spp = static_cast<std::uint32_t>(*v);
-    }
-    if (const auto v = render["max_depth"].value<std::int64_t>()) {
-        desc.maxDepth = static_cast<std::uint32_t>(*v);
-    }
-    if (const auto v = render["environment_unit_nits"].value<double>()) {
-        desc.envUnitNits = static_cast<float>(*v);
-    }
-    if (const auto v = render["environment_map"].value<std::string>()) {
-        desc.envMapFile = *v;
-    }
-    if (const auto* rotation = render.get("environment_rotation")) {
-        // The zero sentinel makes malformed input visible to validateEnvironmentRotation().
-        desc.environmentRotation = asQuat(*rotation).value_or(Quat{0.0F, 0.0F, 0.0F, 0.0F});
-    }
-    if (const auto v = render["working_color_space"].value<std::string>()) {
-        desc.workingColorSpace = *v;
-    }
-}
-
-void applyTonemap(const toml::table& tonemap, SceneDesc& desc) {
-    if (const auto v = tonemap["tonemapper"].value<std::string>()) {
-        desc.tonemapper = *v;
-    }
-}
-
-void applyPostTonemap(const toml::table& postTonemap, SceneDesc& desc) {
-    if (const auto v = postTonemap["renderer"].value<std::string>()) {
-        desc.postTonemapRenderer = *v;
-    }
-}
-
-void applyHaze(const toml::table& haze, SceneDesc& desc) {
-    if (const auto v = haze["density"].value<double>()) {
-        desc.hazeDensity = static_cast<float>(*v);
-    }
-    if (const auto v = haze["height"].value<double>()) {
-        desc.hazeHeight = static_cast<float>(*v);
-    }
-}
-
-/// [haze] is off unless both keys are there, with a finite density of at
-/// least 0 and a finite height above 0.
-bool validateHaze(const SceneDesc& desc, std::string* errorMessage) {
-    if (!desc.hazeDensity.has_value() && !desc.hazeHeight.has_value()) {
-        return true;
-    }
-    if (desc.hazeDensity.has_value() && desc.hazeHeight.has_value()) {
-        const float density = *desc.hazeDensity;
-        const float height = *desc.hazeHeight;
-        if (std::isfinite(density) && density >= 0.0F && std::isfinite(height) && height > 0.0F) {
-            return true;
-        }
-    }
-    if (errorMessage != nullptr) {
-        *errorMessage = "[haze] needs both density (per metre, at least 0) and height (metres, above 0)";
-    }
-    return false;
-}
-
-bool validateEnvironmentRotation(SceneDesc& desc, std::string* errorMessage) {
-    if (!desc.environmentRotation) {
-        return true;
-    }
-    const Quat q = *desc.environmentRotation;
-    const float norm = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
-    if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w) || !(norm > 0.0F) ||
-        !std::isfinite(norm)) {
-        if (errorMessage != nullptr) {
-            *errorMessage = "[render] environment_rotation must hold 4 finite numbers [qx, qy, qz, qw] "
-                            "forming a nonzero rotation";
-        }
-        return false;
-    }
-    desc.environmentRotation = sm::normalize(q);
-    return true;
-}
-
-using SectionFn = void (*)(const toml::table&, SceneDesc&);
-
-/// Resolve a `[section]` that may carry an external `reference` (a base preset
-/// file, applied first) plus inline keys that override it. References are
-/// resolved relative to the scene file's directory.
-void resolveSection(const toml::table& root,
-                    std::string_view key,
-                    const std::filesystem::path& baseDir,
-                    SceneDesc& desc,
-                    SectionFn apply) {
-    const toml::table* tbl = root[key].as_table();
-    if (tbl == nullptr) {
-        return;
-    }
-    if (const auto ref = (*tbl)["reference"].value<std::string>()) {
-        try {
-            const toml::table ext = toml::parse_file((baseDir / *ref).string());
-            apply(ext, desc);
-        } catch (const toml::parse_error&) { // NOLINT(bugprone-empty-catch)
-            // Missing / malformed reference: fall back to inline keys only.
-        }
-    }
-    apply(*tbl, desc);
-}
+// Settings sections ([render], [camera], [tonemap], [post_tonemap], [haze]) and
+// `reference` resolution live in SceneSettings.cpp; `parseTRS` and `asQuat` are
+// shared with them (declared in SceneSettings.hpp).
 
 /// Parse the optional [meta] block: AI context for agents, never affects rendering.
 /// Keys that are absent or of the wrong TOML type silently keep their defaults -
@@ -834,10 +653,16 @@ bool parseLights(const toml::table& root, SceneDesc& desc, std::string* error) {
 } // namespace
 
 std::optional<SceneDesc> SceneParser::parse(const std::filesystem::path& sceneFile) {
-    return parse(sceneFile, nullptr);
+    return parse(sceneFile, std::filesystem::path{}, nullptr);
 }
 
 std::optional<SceneDesc> SceneParser::parse(const std::filesystem::path& sceneFile, std::string* errorMessage) {
+    return parse(sceneFile, std::filesystem::path{}, errorMessage);
+}
+
+std::optional<SceneDesc> SceneParser::parse(const std::filesystem::path& sceneFile,
+                                            const std::filesystem::path& assetsDir,
+                                            std::string* errorMessage) {
     toml::table root;
     try {
         root = toml::parse_file(sceneFile.string());
@@ -867,12 +692,7 @@ std::optional<SceneDesc> SceneParser::parse(const std::filesystem::path& sceneFi
     }
 
     // ── Settings sections (each supports `reference` + inline override) ──
-    resolveSection(root, "render", baseDir, desc, applyRender);
-    resolveSection(root, "camera", baseDir, desc, applyCamera);
-    resolveSection(root, "tonemap", baseDir, desc, applyTonemap);
-    resolveSection(root, "post_tonemap", baseDir, desc, applyPostTonemap);
-    resolveSection(root, "haze", baseDir, desc, applyHaze);
-    if (!validateHaze(desc, errorMessage) || !validateEnvironmentRotation(desc, errorMessage)) {
+    if (!applySettingsSections(root, baseDir, assetsDir, desc, errorMessage)) {
         return std::nullopt;
     }
 

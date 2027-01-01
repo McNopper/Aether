@@ -104,8 +104,8 @@ ctest --test-dir build --output-on-failure
 
 The preset flow is equivalent: `cmake --preset win`, `cmake --build --preset win`,
 `ctest --preset win`. `ctest -LE analysis` runs the tests without the `analysis` label.
-Clean-tree baseline (`tests/CMakeLists.txt` tracked, no `skip-worktree`): 215 non-`analysis`
-tests (213 gtests + 2 `aether-validate` CLI tests) plus the `analysis` tests `test_tidy`,
+Clean-tree baseline (`tests/CMakeLists.txt` tracked, no `skip-worktree`): 240 non-`analysis`
+tests (238 gtests + 2 `aether-validate` CLI tests) plus the `analysis` tests `test_tidy`,
 `test_arch`, `test_docs_refs`, `test_seams`, `test_check_seams` (always registered; their engines
 are vendored in `tools/`), `test_mermaid` (where Node and the Mermaid install exist) and
 `test_dead` (where the sibling checkouts exist). The earlier measured **217/217** on Windows

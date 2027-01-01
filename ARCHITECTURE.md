@@ -103,7 +103,7 @@ Includes inside one module are free; only the edge `aether/format -> aether/type
 | Module | Files | Role |
 |--------|-------|------|
 | `aether/types` | `SceneDesc.hpp`, `MaterialDesc.hpp`, `MeshData.hpp`, `OpacityMicromap.hpp`, `TextureColorSpace.hpp`, `AnimationPose.hpp`, `Math.hpp` | Plain data structures: `SceneDesc` with its camera, mesh, instance, node, skin, morph, animation-track and light descriptors; `MaterialDesc` with every OpenPBR 1.1.2 input by name, default and unit; `MeshData`; `OpacityMicromapData`; the texture color spaces; `SkinPose` and `CameraPose`, the evaluated poses the reader layer returns; the slang-math aliases. No parser, no Vulkan |
-| `aether/format` | `SceneParser`, `MaterialLibrary` with `MaterialKwTables.hpp`, `ObjImporter`, `OmmImporter`, `NodeGraph`, `SceneAnimator`, `Skinning`, `Morphing`, `toml_readers.hpp` | Parsers for every file type, the node-graph resolution and the CPU evaluation of animation, skinning and morph targets. External includes: toml++ and slang-math |
+| `aether/format` | `SceneParser`, `SceneSettings` (the five settings sections and their presets), `MaterialLibrary` with `MaterialKwTables.hpp`, `ObjImporter`, `OmmImporter`, `NodeGraph`, `SceneAnimator`, `Skinning`, `Morphing`, `toml_readers.hpp` | Parsers for every file type, the node-graph resolution and the CPU evaluation of animation, skinning and morph targets. External includes: toml++ and slang-math |
 
 ## The loading pipeline
 
@@ -171,9 +171,12 @@ error text, at the first failure:
 1. toml++ parses the file (`TOML syntax error: …` on a syntax error).
 2. `material_libraries` records the material files the scene refers to.
 3. The five settings sections (`render`, `camera`, `tonemap`, `post_tonemap`, `haze`) are
-   resolved: a `reference` names a preset file next to the scene whose keys are applied first,
-   the inline keys on top; a missing or malformed preset is skipped silently. Then the haze and
-   the environment rotation are validated.
+   resolved: a `reference` names a preset searched in the scene file's directory first and then
+   in the assets directory given to the parser; the preset's keys are applied first and the
+   inline keys on top, and a reference that is missing, not valid TOML or not a non-empty
+   string fails the parse with the reason (no silent fallback). `[render]` also carries the
+   stage toggles into `SceneDesc::renderStages` (interpretation belongs to the consumer).
+   Then the haze and the environment rotation are validated.
 4. `[meta]` and its links are read.
 5. `[[mesh]]` and `[[instance]]` are parsed; the thin-lens keys are validated.
 6. `[[node]]` entries are parsed and `resolveNodes()` validates the graph (a duplicate id, an

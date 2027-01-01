@@ -370,12 +370,25 @@ struct LightDesc {
     float outerAngle = 0.0F; ///< spot: half angle in degrees at which the emission reaches zero
 };
 
+/// Presentation-stage toggles requested by `[render]` (`stages.accumulation`,
+/// `stages.denoiser`, `stages.tonemapper` and the flat `enable_*_stage` keys,
+/// merged from a referenced render preset first and the inline section on
+/// top). Each field is absent when not authored; within one table `stages.*`
+/// overrides the flat `enable_*_stage` key. Aether records the request only:
+/// what a stage is and whether a consumer honors it is the consumer's decision.
+struct RenderStagesDesc {
+    std::optional<bool> accumulation;
+    std::optional<bool> denoiser;
+    std::optional<bool> tonemapper;
+};
+
 /// Fully parsed `.scene.toml` file — pure CPU data, no GPU/renderer types.
 ///
 /// References (mtllibs, OBJ paths, env map) are recorded as relative paths; the
 /// consumer resolves and loads them. The tonemapper and post-tonemap renderer
 /// are carried as raw keyword tokens — mapping them to renderer modes is a
-/// Harmonia / renderer concern, not file-format data.
+/// Harmonia / renderer concern, not file-format data. `renderStages` likewise
+/// carries the authored presentation-stage toggles as data only.
 struct SceneDesc {
     CameraDesc camera;
 
@@ -392,6 +405,7 @@ struct SceneDesc {
     /// The scene-referred working color space all assets are converted into;
     /// absent means the consumer's default (rec2020).
     std::optional<std::string> workingColorSpace;
+    RenderStagesDesc renderStages; ///< [render] presentation-stage toggles; interpretation is the consumer's
 
     /// Distance haze ([haze]): an opt-in medium between the camera and the
     /// scene. `hazeDensity` is the extinction coefficient per metre at height

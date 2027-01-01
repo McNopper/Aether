@@ -236,6 +236,7 @@ set(AETHER_SOURCES
     src/aether/format/OmmImporter.cpp
     src/aether/format/SceneAnimator.cpp
     src/aether/format/SceneParser.cpp
+    src/aether/format/SceneSettings.cpp
     src/aether/format/Skinning.cpp
 )
 

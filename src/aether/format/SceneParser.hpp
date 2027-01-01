@@ -23,7 +23,10 @@ namespace aether {
 ///   [render]        samples_per_pixel, max_depth, environment_map,
 ///                   environment_unit_nits, environment_rotation ([qx,qy,qz,qw],
 ///                   environment-map/local direction to world; normalized; absent = identity),
-///                   working_color_space ("lin_rec2020_scene" | "lin_rec709_scene")
+///                   working_color_space ("lin_rec2020_scene" | "lin_rec709_scene"),
+///                   stages.{accumulation,denoiser,tonemapper} and flat
+///                   enable_{accumulation,denoiser,tonemapper}_stage (booleans;
+///                   recorded as renderStages, interpreted by the consumer)
 ///   [camera]        translate, rotate ([qx,qy,qz,qw]), rotate_x, rotate_y, rotate_z,
 ///                   scale, vertical_field_of_view, ev100   (rotate wins over Euler;
 ///                   Euler composed XYZ: q = qz * qy * qx). The camera's placement is
@@ -39,14 +42,18 @@ namespace aether {
 ///
 /// REFERENCE + OVERRIDE
 /// ────────────────────
-/// The [render], [camera] and [tonemap] sections may each carry a
+/// Each of the five settings sections ([render], [camera], [tonemap],
+/// [post_tonemap], [haze]) may carry a
 ///   reference = "presets/<name>.<group>.toml"
 /// key pointing at a standalone preset file (top-level keys, same shape as the
 /// inline section). The referenced file is applied first as a base, then any
 /// inline keys override it ("local wins"). Identical settings shared across
 /// scenes therefore live in a single deduplicated preset file. References are
-/// resolved relative to the scene file's directory; a missing/malformed
-/// reference falls back to the inline keys only.
+/// searched in the scene file's directory first and then in the assets
+/// directory passed to the three-argument overload (the two existing overloads
+/// pass an empty assets directory, so they search the scene file's directory
+/// only). A reference found in no searched directory or not valid TOML fails
+/// the parse — never an inline-only fallback.
 ///
 /// GEOMETRY: meshes + instances (instancing model)
 /// ───────────────────────────────────────────────
@@ -188,14 +195,24 @@ class SceneParser {
 
     /// As parse(), additionally reporting the reason for a rejection in @p errorMessage: a file
     /// that cannot be opened or is not valid TOML (`TOML syntax error: ` with the parser's
-    /// description); node-graph errors: duplicate node id, unknown parent, cycle, each naming
-    /// the offending node id; animation errors: malformed target, unknown node / parameter,
-    /// unknown interpolation, non-finite values, non-ascending times, wrong value arity, each
-    /// naming the track's target; section validation errors such as `[haze]` and
-    /// `[render] environment_rotation`, each naming the section. The message is overwritten on
-    /// every call that returns std::nullopt.
+    /// description); a missing, non-string or malformed `reference` preset (naming the reference,
+    /// the section and the searched directories); node-graph errors: duplicate node id, unknown
+    /// parent, cycle, each naming the offending node id; animation errors: malformed target,
+    /// unknown node / parameter, unknown interpolation, non-finite values, non-ascending times,
+    /// wrong value arity, each naming the track's target; section validation errors such as
+    /// `[haze]` and `[render] environment_rotation`, each naming the section. The message is
+    /// overwritten on every call that returns std::nullopt. This overload and the one-argument
+    /// overload search `reference` presets only in the scene file's directory.
     [[nodiscard]] static std::optional<SceneDesc> parse(const std::filesystem::path& sceneFile,
                                                         std::string* errorMessage);
+
+    /// As parse(sceneFile, errorMessage), searching `reference` presets of all five settings
+    /// sections in the scene file's directory first and then in @p assetsDir. When @p assetsDir
+    /// is empty, only the scene file's directory is searched. A reference found in neither
+    /// directory, or that is not valid TOML, returns std::nullopt and writes a message naming
+    /// the reference, the section and the searched directories to @p errorMessage (when non-null).
+    [[nodiscard]] static std::optional<SceneDesc>
+    parse(const std::filesystem::path& sceneFile, const std::filesystem::path& assetsDir, std::string* errorMessage);
 };
 
 } // namespace aether

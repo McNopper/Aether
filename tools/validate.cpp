@@ -39,7 +39,7 @@
 namespace {
 
 constexpr std::string_view kProgramName = "aether-validate";
-constexpr std::string_view kUsage = "usage: aether-validate <scene.toml> [--tree] [--all]";
+constexpr std::string_view kUsage = "usage: aether-validate <scene.toml> [--tree] [--all] [--assets DIR]";
 
 // Summary glyphs as explicit UTF-8 byte escapes (byte-exact under every
 // compiler, independent of source/execution charset; no wide-mode console
@@ -121,6 +121,7 @@ void printInstances(const std::vector<aether::InstanceDesc>& instances, std::ost
 
 struct Options {
     std::filesystem::path sceneFile;
+    std::filesystem::path assetsDir;
     bool tree = false;
     bool all = false;
 };
@@ -130,7 +131,13 @@ struct Options {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
-        if (arg == "--tree") {
+        if (arg == "--assets") {
+            if (i + 1 >= argc) {
+                usageError("--assets needs a directory");
+                return std::nullopt;
+            }
+            options.assetsDir = argv[++i];
+        } else if (arg == "--tree") {
             options.tree = true;
         } else if (arg == "--all") {
             options.all = true;
@@ -181,12 +188,12 @@ int main(const int argc, char* argv[]) {
     }
 
     std::string error;
-    const std::optional<aether::SceneDesc> scene = aether::SceneParser::parse(options->sceneFile, &error);
+    const std::optional<aether::SceneDesc> scene =
+        aether::SceneParser::parse(options->sceneFile, options->assetsDir, &error);
     if (!scene.has_value()) {
-        // The error channel carries every structural rejection verbatim; it
-        // stays empty only for malformed TOML or a file that turned
-        // unreadable since the check above -- name the file instead of
-        // printing an empty fail line.
+        // The parser fills the error channel on every rejection it reports; if
+        // the channel is empty, name the file instead of printing an empty fail
+        // line.
         if (error.empty()) {
             error = std::format("malformed TOML or unreadable file: '{}'", options->sceneFile.string());
         }

@@ -199,14 +199,14 @@ ctest --test-dir build --output-on-failure     # everything registered
 ctest --test-dir build -LE analysis           # tests without the analysis label
 ```
 
-`aether_tests` holds **213 GoogleTest cases** across the 8 tracked test sources in `tests/`:
+`aether_tests` holds **238 GoogleTest cases** across the 8 tracked test sources in `tests/`:
 scene parser, material library, OBJ importer, opacity micromap, animation, skinning, morphing
 and a Blender round trip. The round-trip test parses the Blender-exported fixture scenes in
 `assets/` with the real parsers and checks the exporter's deformation rows against the
 importer's vertex order. Two `aether-validate` command-line tests
 (`test_validate_counts_lights` and `test_validate_rejects_light_unit_mismatch`, using tracked
 fixtures `fixtures/lights.scene.toml` and `fixtures/lights_rejected.scene.toml`) are also
-registered without a label, so `-LE analysis` selects **215** tests.
+registered without a label, so `-LE analysis` selects **240** tests.
 
 Six tests can carry the label `analysis`: `test_tidy` is registered whenever Python is found;
 `test_arch`, `test_docs_refs`, `test_seams` and `test_check_seams` are always registered, because
@@ -221,10 +221,11 @@ Measured clean-tree counts (2026-12-27, with pier-city local stress files moved 
 repository and no `skip-worktree` entries): full Windows `ctest` **217/217 passed, 0 failed,
 0 skipped** (18.91 s; 215 non-`analysis` tests plus `test_tidy` and `test_arch`, 0 warnings build),
 at a time when `test_arch` still depended on a per-user engine. Since the engines are vendored,
-a checkout registers the 215 non-`analysis` tests plus `test_tidy`, `test_arch` and
-`test_docs_refs` (218 entries, 215 on `-LE analysis`), plus `test_mermaid` where Node and the
+a checkout registers the 240 non-`analysis` tests plus `test_tidy`, `test_arch` and
+`test_docs_refs` (243 entries, 240 on `-LE analysis`), plus `test_mermaid` where Node and the
 Mermaid install exist (`npm ci` in `tools/mermaid`) and `test_dead` where the sibling checkouts
-exist. Windows runs `test_tidy` and Linux skips it by its
+exist (247 entries with all seven `analysis` tests, as on Windows here; an earlier revision of
+this paragraph's 213/215 figure predated tests added since). Windows runs `test_tidy` and Linux skips it by its
 exit-77 contract. Historical note: the earlier
 `v1.2.3-pre-alpha` 227/227 local count included
 10 untracked local pier-city tests and 2 overlay-only CLI tests registered through a local
@@ -352,7 +353,11 @@ cmake --build build --target aether-validate
 build\aether-validate.exe assets\cornell_classic.scene.toml          # one summary line
 build\aether-validate.exe assets\skinned.scene.toml --tree           # plus the node hierarchy
 build\aether-validate.exe assets\skinned.scene.toml --all            # plus every resolved instance
+build\aether-validate.exe out\export.scene.toml --assets assets     # an export outside assets/
 ```
+Without `--assets`, a `reference` preset is searched in the scene file's directory only. Pass the asset
+collection with `--assets` to check a scene that lives outside it (the second search directory the
+engine's `SceneLoader` gives the reader): a `reference` that resolves to neither is refused with exit 1.
 
 | Exit code | Meaning |
 |-----------|---------|
@@ -438,7 +443,7 @@ node binding, skins, morph targets, animation tracks, analytic lights.
 
 | Path | Resolved by | Relative to |
 |------|-------------|--------------|
-| `reference` in `[render]`, `[camera]`, `[tonemap]`, `[post_tonemap]`, `[haze]` | Aether, at parse time | The scene file's directory |
+| `reference` in `[render]`, `[camera]`, `[tonemap]`, `[post_tonemap]`, `[haze]` | Aether, at parse time | The scene file's directory first, then the assets directory passed to `SceneParser::parse` (only the scene file's directory when `assetsDir` is empty). Missing or not valid TOML: the parse fails |
 | `file` in `[data]` of a micromap descriptor | Aether, at parse time | The descriptor's directory |
 | `material_libraries`, mesh `path`, `environment_map`, `opacity_micromaps`, texture paths | The consumer | Aether records them exactly as written |
 
@@ -463,6 +468,15 @@ Each of the five sections is optional. Only the keys that are present are applie
 | `environment_unit_nits` | number | cd/m² per unit of the environment map's values |
 | `environment_rotation` | 4 numbers | Environment-map/local-to-world rotation `[qx, qy, qz, qw]`; normalized on load, nonzero and finite. Absent: identity. Lookups use the inverse rotation; importance-sampled directions use the forward rotation without changing their PDF |
 | `working_color_space` | string | Scene-referred working color space: `lin_rec2020_scene`, `lin_rec709_scene`, or `lin_ap1_scene` (ACEScg). Absent: the consumer's default (Rec.2020). All assets are converted into it |
+| `enable_accumulation_stage`, `enable_denoiser_stage`, `enable_tonemapper_stage` | boolean | Flat spelling of the presentation-stage toggles (`RenderStagesDesc::accumulation`, `denoiser`, `tonemapper`). A `stages` key in the same table overrides the flat key |
+| `stages` | table (`accumulation`, `denoiser`, `tonemapper` booleans; dotted `stages.tonemapper` or a `[render.stages]` sub-table also work) | Presentation-stage toggles stored in `SceneDesc::renderStages`; overrides the flat `enable_*_stage` keys of the same table. Interpreted by the consumer, not Aether |
+
+`SceneDesc::renderStages` is a `RenderStagesDesc` carrying those three requests as
+`std::optional<bool>` (`accumulation`, `denoiser`, `tonemapper`), `std::nullopt` where unauthored.
+A referenced render preset is applied first and the inline section on top, and within one table
+`stages.*` overrides the flat `enable_*_stage` key — so an inline flat key also overrides a preset
+`stages.*` key. What those stages are and whether a renderer honors them is the consumer's decision;
+Aether records the request as data only and interprets none of it.
 
 `[camera]`:
 
@@ -526,8 +540,11 @@ reference = "presets/meadow_64spp_8bounce.render.toml"
 samples_per_pixel = 256          # overrides the preset's 64; the other keys stay
 ```
 
-A preset file that is missing or not valid TOML is ignored silently and only the inline keys are
-applied.
+A preset is searched in the scene file's directory first and then in the assets directory passed
+to `SceneParser::parse` (`parse(sceneFile, assetsDir, &error)`; the overloads without `assetsDir`
+pass an empty assets directory and search the scene file's directory only). A preset found in no
+searched directory, or one that is not valid TOML, fails the scene parse (`std::nullopt`): `error`
+names the reference, the section and the searched directories. There is no inline-only fallback.
 
 | Preset | Keys | Presets in the repository |
 |--------|------|-----------------|
@@ -1452,18 +1469,18 @@ records read.
 | Situation | Behavior |
 |-----------|-----------|
 | A key that the format does not define | Ignored |
-| A value of the wrong TOML type in a settings, mesh, instance or node block | The key is ignored and keeps its default |
+| A value of the wrong TOML type in a settings (other than `reference`), mesh, instance or node block | The key is ignored and keeps its default |
 | A `type` other than `"box"` or `"sphere"` | Read as an OBJ mesh |
 | `[[mesh]]` without `name`, `[[instance]]` without `mesh`, `[[node]]` without `id` | The entry is ignored |
 | A non-table entry in the `[[mesh]]`, `[[instance]]`, `[[node]]` or `[[animation]]` array | The entry is ignored |
 | Any `[meta]` or link key of the wrong type | The key keeps its default |
-| A missing or malformed preset file | Ignored; only the inline keys apply |
+| A missing or malformed preset file (`reference`) | The scene parse fails; the error names the reference, the section and the searched directories |
 | An instance or node that names an undeclared mesh or an unknown material | Not checked by Aether; the consumer reports it |
 | Skin and morph rows that do not match the vertex count | Not checked at parse time; `aether::validateSkinVertexCounts` and `aether::validateMorphVertexCounts` check them at load |
-| Invalid TOML, a node-graph error, an unknown camera node, a skin, morph or animation error | `SceneParser::parse` returns `std::nullopt` |
+| Invalid TOML, a reference error, a node-graph error, an unknown camera node, a skin, morph or animation error | `SceneParser::parse` returns `std::nullopt` |
 
-The two-argument `SceneParser::parse(file, &error)` writes the reason of a rejection into the
-string, naming the offending id or target. `MaterialLibrary::load` returns `false` only when the
+The error-reporting forms `SceneParser::parse(file, &error)` and `SceneParser::parse(file, assetsDir, &error)` write the reason of a rejection into the
+string, naming the offending id, target, section or reference. `MaterialLibrary::load` returns `false` only when the
 file cannot be opened or is not valid TOML; a material that cannot be used is skipped with a
 warning on stderr.
 

@@ -420,6 +420,286 @@ TEST(SceneParser, HazeGroupResolvedFromReferencePreset) {
     EXPECT_FLOAT_EQ(*f.scene->hazeHeight, 180.0F);
 }
 
+// ── Presentation-stage toggles (`renderStages`) and preset `reference` rules ──
+
+namespace {
+
+struct SceneTree {
+    std::filesystem::path dir;
+    std::string error;
+
+    explicit SceneTree(const std::string& name) {
+        dir = std::filesystem::temp_directory_path() / ("aether_a31_" + name);
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+    }
+    ~SceneTree() { std::filesystem::remove_all(dir); }
+    SceneTree(const SceneTree&) = delete;
+    SceneTree& operator=(const SceneTree&) = delete;
+
+    void write(const std::filesystem::path& rel, std::string_view text) const {
+        std::filesystem::create_directories((dir / rel).parent_path());
+        std::ofstream out(dir / rel, std::ios::binary);
+        out << text;
+    }
+
+    std::optional<aether::SceneDesc> parseWithAssets(const std::filesystem::path& sceneRel,
+                                                     const std::filesystem::path& assetsDir) {
+        error.clear();
+        return aether::SceneParser::parse(dir / sceneRel, assetsDir, &error);
+    }
+};
+
+} // namespace
+
+TEST(SceneParser, RenderStageTogglesFlatAndTableSpellings) {
+    {
+        NodeScene f{"stages_flat",
+                    "[render]\n"
+                    "enable_accumulation_stage = false\n"
+                    "enable_denoiser_stage = true\n"
+                    "enable_tonemapper_stage = false\n"};
+        ASSERT_TRUE(f.scene.has_value()) << f.error;
+        ASSERT_TRUE(f.scene->renderStages.accumulation.has_value());
+        EXPECT_FALSE(*f.scene->renderStages.accumulation);
+        ASSERT_TRUE(f.scene->renderStages.denoiser.has_value());
+        EXPECT_TRUE(*f.scene->renderStages.denoiser);
+        ASSERT_TRUE(f.scene->renderStages.tonemapper.has_value());
+        EXPECT_FALSE(*f.scene->renderStages.tonemapper);
+    }
+    {
+        // Dotted keys and a sub-table header produce the same `stages` table.
+        NodeScene dotted{"stages_dotted",
+                         "[render]\n"
+                         "stages.accumulation = true\n"
+                         "stages.denoiser = false\n"
+                         "stages.tonemapper = true\n"};
+        ASSERT_TRUE(dotted.scene.has_value()) << dotted.error;
+        EXPECT_EQ(dotted.scene->renderStages.accumulation, std::optional<bool>{true});
+        EXPECT_EQ(dotted.scene->renderStages.denoiser, std::optional<bool>{false});
+        EXPECT_EQ(dotted.scene->renderStages.tonemapper, std::optional<bool>{true});
+
+        NodeScene header{"stages_header",
+                         "[render.stages]\n"
+                         "accumulation = false\n"
+                         "denoiser = true\n"
+                         "tonemapper = false\n"};
+        ASSERT_TRUE(header.scene.has_value()) << header.error;
+        EXPECT_EQ(header.scene->renderStages.accumulation, std::optional<bool>{false});
+        EXPECT_EQ(header.scene->renderStages.denoiser, std::optional<bool>{true});
+        EXPECT_EQ(header.scene->renderStages.tonemapper, std::optional<bool>{false});
+    }
+    {
+        NodeScene none{"stages_absent", "[render]\nsamples_per_pixel = 16\n"};
+        ASSERT_TRUE(none.scene.has_value()) << none.error;
+        EXPECT_FALSE(none.scene->renderStages.accumulation.has_value());
+        EXPECT_FALSE(none.scene->renderStages.denoiser.has_value());
+        EXPECT_FALSE(none.scene->renderStages.tonemapper.has_value());
+    }
+}
+
+TEST(SceneParser, RenderStageTogglesFlatVersusStagesPrecedenceInOneTable) {
+    // `stages.*` beats the flat key of the SAME table, even when the flat key is
+    // written later in source order.
+    NodeScene f{"stages_flat_vs_table",
+                "[render]\n"
+                "stages.accumulation = true\n"
+                "stages.denoiser = false\n"
+                "stages.tonemapper = false\n"
+                "enable_accumulation_stage = false\n"
+                "enable_denoiser_stage = true\n"
+                "enable_tonemapper_stage = true\n"};
+    ASSERT_TRUE(f.scene.has_value()) << f.error;
+    EXPECT_EQ(f.scene->renderStages.accumulation, std::optional<bool>{true});
+    EXPECT_EQ(f.scene->renderStages.denoiser, std::optional<bool>{false});
+    EXPECT_EQ(f.scene->renderStages.tonemapper, std::optional<bool>{false});
+}
+
+TEST(SceneParser, RenderStageTogglesPresetThenInlinePrecedence) {
+    SceneTree t{"stages_preset_inline"};
+    // Preset sets all three: accumulation via stages, denoiser via flat, tonemapper via stages.
+    t.write("presets/stages.render.toml",
+            "stages.accumulation = true\n"
+            "enable_denoiser_stage = false\n"
+            "stages.tonemapper = true\n");
+    // Inline flat tonemapper beats preset stages.tonemapper; inline stages.accumulation beats
+    // preset stages.accumulation; inline flat denoiser beats preset flat denoiser; preset keys
+    // not overridden survive. A second check below leaves tonemapper untouched by inline flat.
+    t.write("s.scene.toml",
+            "[render]\n"
+            "reference = \"presets/stages.render.toml\"\n"
+            "enable_accumulation_stage = false\n"
+            "stages.accumulation = true\n"
+            "enable_denoiser_stage = true\n"
+            "enable_tonemapper_stage = false\n");
+    const auto scene = t.parseWithAssets("s.scene.toml", {});
+    ASSERT_TRUE(scene.has_value()) << t.error;
+    EXPECT_EQ(scene->renderStages.accumulation, std::optional<bool>{true}); // inline stages beats preset + inline flat
+    EXPECT_EQ(scene->renderStages.denoiser, std::optional<bool>{true});     // inline flat beats preset flat
+    EXPECT_EQ(scene->renderStages.tonemapper, std::optional<bool>{false});  // inline flat beats preset stages
+
+    // The exact measured-fact case: inline flat key beats preset `stages.*` key.
+    t.write("s.scene.toml",
+            "[render]\n"
+            "reference = \"presets/stages.render.toml\"\n"
+            "enable_tonemapper_stage = false\n");
+    const auto flatOnly = t.parseWithAssets("s.scene.toml", {});
+    ASSERT_TRUE(flatOnly.has_value()) << t.error;
+    EXPECT_EQ(flatOnly->renderStages.tonemapper, std::optional<bool>{false});
+    EXPECT_EQ(flatOnly->renderStages.accumulation, std::optional<bool>{true}); // from preset
+    EXPECT_EQ(flatOnly->renderStages.denoiser, std::optional<bool>{false});    // from preset
+}
+
+TEST(SceneParser, ReferenceFoundInSceneDirectoryAndSearchOrder) {
+    SceneTree t{"ref_scene_dir"};
+    t.write("assets/presets/p.render.toml", "samples_per_pixel = 32\nmax_depth = 4\n");
+    t.write("scene/presets/p.render.toml", "samples_per_pixel = 48\nmax_depth = 6\n");
+    t.write("scene/s.scene.toml",
+            "[render]\nreference = \"presets/p.render.toml\"\n"
+            "[camera]\ntranslate = [0.0, 1.0, 4.0]\nrotate_x = -10.0\n");
+    const std::filesystem::path sceneFile = t.dir / "scene" / "s.scene.toml";
+    const std::filesystem::path assets = t.dir / "assets";
+
+    // Found in both: scene directory wins, inline keys still on top.
+    t.write("scene/s.scene.toml", "[render]\nreference = \"presets/p.render.toml\"\nsamples_per_pixel = 99\n");
+    std::string error = "untouched";
+    const auto both = aether::SceneParser::parse(sceneFile, assets, &error);
+    ASSERT_TRUE(both.has_value()) << error;
+    EXPECT_EQ(both->spp, 99U);
+    EXPECT_EQ(both->maxDepth, 6U); // scene-dir preset's 6, not assets' 4
+    EXPECT_EQ(error, "untouched") << "a successful parse leaves errorMessage untouched";
+
+    // Found only in scene dir: all overloads find it.
+    t.write("scene/s.scene.toml", "[render]\nreference = \"presets/p.render.toml\"\n");
+    const auto viaNew = aether::SceneParser::parse(sceneFile, assets, &error);
+    ASSERT_TRUE(viaNew.has_value());
+    EXPECT_EQ(viaNew->spp, 48U);
+    EXPECT_EQ(viaNew->maxDepth, 6U);
+
+    // Found only in assets dir.
+    std::filesystem::remove(t.dir / "scene" / "presets" / "p.render.toml");
+    const auto onlyAssets = aether::SceneParser::parse(sceneFile, assets, &error);
+    ASSERT_TRUE(onlyAssets.has_value()) << error;
+    EXPECT_EQ(onlyAssets->spp, 32U);
+    EXPECT_EQ(onlyAssets->maxDepth, 4U);
+
+    // The two existing overloads pass an empty assets directory: they search the scene
+    // directory only and refuse a preset that lives only in the assets directory.
+    error = "untouched";
+    EXPECT_FALSE(aether::SceneParser::parse(sceneFile, &error).has_value());
+    EXPECT_NE(error.find("presets/p.render.toml"), std::string::npos) << error;
+    EXPECT_NE(error.find(t.dir.string()), std::string::npos) << error;
+    EXPECT_EQ(error.find(assets.string()), std::string::npos) << error;
+    EXPECT_FALSE(aether::SceneParser::parse(sceneFile).has_value());
+}
+
+TEST(SceneParser, AllFiveSectionsResolveReferenceFromAssetsDirectory) {
+    SceneTree t{"ref_all_sections"};
+    t.write("assets/presets/r.render.toml", "samples_per_pixel = 64\nmax_depth = 8\n");
+    t.write("assets/presets/c.camera.toml", "translate = [1.0, 2.0, 3.0]\nrotate_y = 15.0\n");
+    t.write("assets/presets/t.tonemap.toml", "tonemapper = \"agx\"\n");
+    t.write("assets/presets/p.post.toml", "renderer = \"green_screen\"\n");
+    t.write("assets/presets/h.haze.toml", "density = 0.01\nheight = 50.0\n");
+    t.write("scene/s.scene.toml",
+            "[render]\nreference = \"presets/r.render.toml\"\n"
+            "[camera]\nreference = \"presets/c.camera.toml\"\n"
+            "[tonemap]\nreference = \"presets/t.tonemap.toml\"\n"
+            "[post_tonemap]\nreference = \"presets/p.post.toml\"\n"
+            "[haze]\nreference = \"presets/h.haze.toml\"\n");
+    const auto scene = aether::SceneParser::parse(t.dir / "scene" / "s.scene.toml", t.dir / "assets", &t.error);
+    ASSERT_TRUE(scene.has_value()) << t.error;
+    ASSERT_TRUE(scene->spp.has_value());
+    EXPECT_EQ(*scene->spp, 64U);
+    ASSERT_TRUE(scene->camera.translation.has_value());
+    EXPECT_FLOAT_EQ(scene->camera.translation->y, 2.0F);
+    ASSERT_TRUE(scene->tonemapper.has_value());
+    EXPECT_EQ(*scene->tonemapper, "agx");
+    ASSERT_TRUE(scene->postTonemapRenderer.has_value());
+    EXPECT_EQ(*scene->postTonemapRenderer, "green_screen");
+    ASSERT_TRUE(scene->hazeDensity.has_value() && scene->hazeHeight.has_value());
+    EXPECT_FLOAT_EQ(*scene->hazeDensity, 0.01F);
+    EXPECT_FLOAT_EQ(*scene->hazeHeight, 50.0F);
+}
+
+TEST(SceneParser, MissingReferenceFailsParseNamingReferenceSectionAndDirectories) {
+    SceneTree t{"ref_missing"};
+    std::filesystem::create_directories(t.dir / "assets");
+    const std::string sceneDirStr = (t.dir / "scene").string();
+    const std::string assetsDirStr = (t.dir / "assets").string();
+    const std::string searchedBoth = sceneDirStr + ", " + assetsDirStr;
+
+    struct Case {
+        const char* section;
+        const char* ref;
+    };
+    const Case cases[] = {
+        {"render", "presets/missing_r.render.toml"},
+        {"camera", "presets/missing_c.camera.toml"},
+        {"tonemap", "presets/missing_t.tonemap.toml"},
+        {"post_tonemap", "presets/missing_p.post.toml"},
+        {"haze", "presets/missing_h.haze.toml"},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.section);
+        const std::string body = std::string{"["} + c.section + "]\nreference = \"" + c.ref + "\"\n";
+        t.write("scene/s.scene.toml", body);
+        const std::string expected = std::string{"["} + c.section + "] reference '" + c.ref +
+                                     "' was not found (searched directories: " + searchedBoth + ")";
+        t.error = "untouched";
+        const auto scene = t.parseWithAssets("scene/s.scene.toml", t.dir / "assets");
+        EXPECT_FALSE(scene.has_value());
+        EXPECT_EQ(t.error, expected);
+
+        // Empty assetsDir: only the scene directory is searched and listed.
+        t.error = "untouched";
+        EXPECT_FALSE(aether::SceneParser::parse(t.dir / "scene" / "s.scene.toml", &t.error).has_value());
+        const std::string expectedSceneOnly = std::string{"["} + c.section + "] reference '" + c.ref +
+                                              "' was not found (searched directories: " + sceneDirStr + ")";
+        EXPECT_EQ(t.error, expectedSceneOnly);
+
+        // Null errorMessage pointer never crashes and still refuses.
+        EXPECT_FALSE(
+            aether::SceneParser::parse(t.dir / "scene" / "s.scene.toml", t.dir / "assets", nullptr).has_value());
+    }
+
+    // Non-string reference is refused as malformed, never silently ignored.
+    t.write("scene/s.scene.toml", "[render]\nreference = 42\n");
+    EXPECT_FALSE(t.parseWithAssets("scene/s.scene.toml", t.dir / "assets").has_value());
+    EXPECT_NE(t.error.find("[render] reference"), std::string::npos) << t.error;
+    EXPECT_NE(t.error.find(searchedBoth), std::string::npos) << t.error;
+}
+
+TEST(SceneParser, MalformedReferenceFailsParseWithoutFallbackToOtherDirectory) {
+    SceneTree t{"ref_malformed"};
+    t.write("scene/presets/bad.render.toml", "samples_per_pixel = [broken\n");
+    t.write("assets/presets/bad.render.toml", "samples_per_pixel = 64\n"); // valid copy must NOT be used
+    t.write("scene/s.scene.toml",
+            "[render]\n"
+            "reference = \"presets/bad.render.toml\"\n"
+            "samples_per_pixel = 128\n"); // inline key must NOT rescue a bad reference
+    const std::string sceneDirStr = (t.dir / "scene").string();
+    const std::string assetsDirStr = (t.dir / "assets").string();
+    const std::string expectedPrefix = "[render] reference 'presets/bad.render.toml' at '" +
+                                       (t.dir / "scene" / "presets" / "bad.render.toml").string() +
+                                       "' is not valid TOML: ";
+    const std::string expectedSuffix = " (searched directories: " + sceneDirStr + ", " + assetsDirStr + ")";
+
+    t.error = "untouched";
+    EXPECT_FALSE(t.parseWithAssets("scene/s.scene.toml", t.dir / "assets").has_value());
+    EXPECT_TRUE(t.error.starts_with(expectedPrefix)) << t.error;
+    EXPECT_TRUE(t.error.ends_with(expectedSuffix)) << t.error;
+    EXPECT_GT(t.error.size(), expectedPrefix.size() + expectedSuffix.size()) << t.error;
+
+    // Malformed preset in the assets directory (not found in scene dir): same refusal shape.
+    t.write("scene/s.scene.toml", "[render]\nreference = \"presets/bad2.render.toml\"\n");
+    t.write("assets/presets/bad2.render.toml", "tonemapper = \"aces\"\nnot valid toml [[[");
+    t.error = "untouched";
+    EXPECT_FALSE(t.parseWithAssets("scene/s.scene.toml", t.dir / "assets").has_value());
+    EXPECT_NE(t.error.find("[render] reference 'presets/bad2.render.toml'"), std::string::npos) << t.error;
+    EXPECT_NE(t.error.find("is not valid TOML: "), std::string::npos) << t.error;
+    EXPECT_TRUE(t.error.ends_with(expectedSuffix)) << t.error;
+}
+
 TEST(SceneParser, HazeAbsentByDefault) {
     const auto scene = aether::SceneParser::parse(assetsDir() / "cornell_classic.scene.toml");
     ASSERT_TRUE(scene.has_value());
