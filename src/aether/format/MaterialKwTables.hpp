@@ -207,7 +207,7 @@ struct TextureMetadataKind {
     std::string_view label;  ///< the kind's name in messages, e.g. "uv_scale"
     /// Applies `value` to `ref`. Sets `applied` to false when the value is not of the kind's
     /// type (two numbers, a number, or a known token) and leaves the default in place.
-    void (*set)(TextureRef& ref, const toml::node& value, bool& applied);
+    void (*set)(TextureRef& ref, const toml::node& value, bool& applied) = nullptr;
 };
 
 /// The seven kinds of per-map texture metadata: the UV transform, the wrap modes, the filter

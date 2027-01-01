@@ -1525,7 +1525,7 @@ on 5.4.0 Alpha).
 
 ## Repository checks
 
-Five scripts support the C++ side of the repository. The commands in context are in the
+Six scripts support the C++ side of the repository. The commands in context are in the
 [README](../README.md#testing).
 
 | Script | Purpose | Exit codes |
@@ -1533,6 +1533,7 @@ Five scripts support the C++ side of the repository. The commands in context are
 | `tools/check_arch.py` | Checks the include graph of `src/` against the contract in `ARCHITECTURE.md` | 0 clean, 1 violations, 2 configuration or usage error, 77 skipped |
 | `tools/check_docs_refs.py` | Checks every tracked Markdown file: relative links and, with `--strict`, backticked repository paths must resolve in the clean checkout | 0 clean, 2 findings, 1 usage or I/O error, 77 selftest skipped |
 | `tools/check_dead.py` | Finds orphan headers, sources that are never compiled and `FetchContent_Declare` names that are never consumed | 0 clean, 1 findings, 2 usage error, 77 nothing to scan |
+| `tools/check_seams.py` | Checks the `#include` lines of the sources against the include rules of `tools/check_seams.toml` | 0 clean, 1 findings or a broken contract, 77 no contract or nothing scanned |
 | `tools/check_tidy.py` | Runs clang-tidy over `build/compile_commands.json` in parallel | 0 clean, 1 error-category findings, 77 clang-tidy or database missing |
 | `tools/coverage.py` | Builds the instrumented tree, runs the tests and prints the line coverage of `src/` | 0 report produced, 1 failure, 77 LLVM tools missing, 2 usage or configuration problem |
 
@@ -1540,6 +1541,7 @@ Five scripts support the C++ side of the repository. The commands in context are
 python tools/check_arch.py [--repo DIR] [--doc FILE] [--report] [--json] [--diagram] [--derive [--scan DIRS] [--out FILE]] [--selftest] [--version]
 python tools/check_docs_refs.py ROOT [--strict] [--local] [--config FILE]
 python tools/check_dead.py [--repo DIR] [--family DIR] [--report] [--version]
+python tools/check_seams.py [--repo DIR] [--contract FILE] [--version]
 python tools/check_tidy.py [--db PATH] [--jobs N]
 python tools/coverage.py [--build DIR] [--skip-build] [--show]
 ```
@@ -1583,6 +1585,26 @@ directory; a header that a sibling includes is reported as information and is no
 A finding needs a look before anything is deleted. A justified finding is listed in
 `tools/check_dead.exceptions`, one entry per line: `<check> <path-or-name> <reason>`. Real dead
 code is deleted instead.
+
+### check_seams.py
+
+The seam gate (the same file in every repository of the family). A seam is an interface two
+parts of the family agree on; the gate turns the major seams of the family (Harmonia's
+architecture plan, "Architecture seams") into include rules, so a seam is checked on every
+build instead of remembered. The rules live in the per-repository contract
+`tools/check_seams.toml` as `[[seam]]` tables (`name`, `scope`, `forbidden`, `allowed`,
+`permitted`); nothing is per-repository in the script. In this repository one rule holds: the
+plain-data layer (`src/aether/types/`) includes nothing of the reader layer (`aether/format/`)
+- it is what every reader and every consumer agree on. A run prints one `info` line per rule
+(the files in scope), then one `seam  <name>: <file>:<line>: #include "<path>"` line per
+finding; a clean run ends with `check_seams: clean (<n> files, <n> rule(s))`. A finding is
+fixed in the includer or by moving the code behind the seam; the allow-list names the module
+that owns a seam, never a convenience. `tools/test_check_seams.py` runs the gate's receipts on
+synthetic trees in a temporary directory (CPU only, no build).
+
+Exit codes: 0 clean, 1 findings or a broken contract, 77 no contract or nothing scanned
+(skipped). The check is registered as the CTest test `test_seams` and its receipts as
+`test_check_seams` (label `analysis`); the CI lint job runs the gate.
 
 ### check_tidy.py
 

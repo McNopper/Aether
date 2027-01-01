@@ -106,8 +106,8 @@ The preset flow is equivalent: `cmake --preset win`, `cmake --build --preset win
 `ctest --preset win`. `ctest -LE analysis` runs the tests without the `analysis` label.
 Clean-tree baseline (`tests/CMakeLists.txt` tracked, no `skip-worktree`): 215 non-`analysis`
 tests (213 gtests + 2 `aether-validate` CLI tests) plus the `analysis` tests `test_tidy`,
-`test_arch`, `test_docs_refs` (always registered; their engines are vendored in `tools/`), `test_mermaid`
-(where Node and the Mermaid install exist) and
+`test_arch`, `test_docs_refs`, `test_seams`, `test_check_seams` (always registered; their engines
+are vendored in `tools/`), `test_mermaid` (where Node and the Mermaid install exist) and
 `test_dead` (where the sibling checkouts exist). The earlier measured **217/217** on Windows
 here predates the vendoring (`test_tidy` and `test_arch` enabled, 0 skipped). `test_tidy` skips
 on Linux (`vswhere` clang-tidy lookup); see [Testing](README.md#testing).
@@ -118,6 +118,7 @@ on Linux (`vswhere` clang-tidy lookup); see [Testing](README.md#testing).
 |-------|---------|
 | clang-tidy | `python tools/check_tidy.py` (ctest `test_tidy`) |
 | Architecture contract | `python tools/check_arch.py` (the rules in [ARCHITECTURE.md](ARCHITECTURE.md)) |
+| Seam contract | `python tools/check_seams.py` (the rules in `tools/check_seams.toml`; ctest `test_seams`) |
 | Dead code | `python tools/check_dead.py --family ..` (`--family` rescues cross-repo consumers) |
 | Lint (same as CI) | clang-format **22.1.3** (CI-pinned), cppcheck (`error` severity fails), ruff, bandit, actionlint, yamllint |
 

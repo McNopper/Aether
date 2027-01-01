@@ -7,6 +7,7 @@
 #include <string_view>
 #include <toml++/toml.hpp>
 
+#include "aether/types/AnimationPose.hpp"
 #include "aether/types/Math.hpp"
 #include "aether/types/SceneDesc.hpp"
 
@@ -400,25 +401,6 @@ splitMorphTarget(std::string_view target, std::string_view& meshName, std::strin
 /// (`validateMorphVertexCounts` - the loader owns imports). Morph-free
 /// scenes: returns true without touching @p desc.
 [[nodiscard]] bool parseMorphs(const toml::table& root, SceneDesc& desc, std::string* error);
-
-/// ANI4 - the evaluated pose of one `[[skin]]` binding at a point in time.
-/// `skinMatrices[j]` is the LOCAL-space skin matrix of joint j,
-/// `inverse(nodeWorld) * jointWorld_j * inverseBind_j` (row-major, `mul(M, v)`):
-/// deformed vertices stay in the skinned mesh's own object space, so the
-/// renderer's instance transform and its BLAS/TLAS pipeline are untouched
-/// (the deformation is a per-frame BLAS refit of the vertex positions).
-struct SkinPose {
-    std::string nodeId;             ///< the skinned node (matches SkinDesc::nodeId)
-    std::vector<Mat4> skinMatrices; ///< one per joint, in SkinDesc joint order
-};
-
-/// ANI8 - the evaluated camera placement at a point in time (world space).
-/// The forward convention matches the static `[camera]` block consumers:
-/// forward = `rotation * (0, 0, -1)`, up = `rotation * (0, 1, 0)`.
-struct CameraPose {
-    Vec3 position; ///< world-space eye position
-    Quat rotation; ///< world orientation, slang-math order (x, y, z, w)
-};
 
 /// The evaluation API (the directive's deliverable - the renderers call
 /// these; ANI1 ships `evaluate` with tests as its only caller, ANI2 adds the

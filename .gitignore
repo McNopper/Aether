@@ -81,3 +81,4 @@ device_fault_*.bin
 # Mermaid diagram gate: the pinned npm install of tools/mermaid
 node_modules/
 tools/mermaid/node_modules/
+__pycache__/

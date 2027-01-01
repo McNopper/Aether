@@ -1,0 +1,12 @@
+# check_seams contract - Aether, the scene description.
+#
+# Seam 1 (the scene description interface), the description's side: the
+# plain-data layer (aether::types) includes nothing of the reader layer - it is
+# what every reader and every consumer agree on. ARCHITECTURE.md states the
+# layer stack; this file states the seam.
+
+[[seam]]
+name = "types"
+scope = ["src/aether/types/**"]
+forbidden = ["aether/"]
+permitted = ["aether/types/"]

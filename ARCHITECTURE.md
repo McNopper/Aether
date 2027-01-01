@@ -102,7 +102,7 @@ Includes inside one module are free; only the edge `aether/format -> aether/type
 
 | Module | Files | Role |
 |--------|-------|------|
-| `aether/types` | `SceneDesc.hpp`, `MaterialDesc.hpp`, `MeshData.hpp`, `OpacityMicromap.hpp`, `TextureColorSpace.hpp`, `Math.hpp` | Plain data structures: `SceneDesc` with its camera, mesh, instance, node, skin, morph, animation-track and light descriptors; `MaterialDesc` with every OpenPBR 1.1.2 input by name, default and unit; `MeshData`; `OpacityMicromapData`; the texture color spaces; the slang-math aliases. No parser, no Vulkan |
+| `aether/types` | `SceneDesc.hpp`, `MaterialDesc.hpp`, `MeshData.hpp`, `OpacityMicromap.hpp`, `TextureColorSpace.hpp`, `AnimationPose.hpp`, `Math.hpp` | Plain data structures: `SceneDesc` with its camera, mesh, instance, node, skin, morph, animation-track and light descriptors; `MaterialDesc` with every OpenPBR 1.1.2 input by name, default and unit; `MeshData`; `OpacityMicromapData`; the texture color spaces; `SkinPose` and `CameraPose`, the evaluated poses the reader layer returns; the slang-math aliases. No parser, no Vulkan |
 | `aether/format` | `SceneParser`, `MaterialLibrary` with `MaterialKwTables.hpp`, `ObjImporter`, `OmmImporter`, `NodeGraph`, `SceneAnimator`, `Skinning`, `Morphing`, `toml_readers.hpp` | Parsers for every file type, the node-graph resolution and the CPU evaluation of animation, skinning and morph targets. External includes: toml++ and slang-math |
 
 ## The loading pipeline
@@ -244,6 +244,7 @@ with its options and exit codes in [tools/README.md](tools/README.md).
 ```bash
 python tools/check_arch.py            # the check
 python tools/check_arch.py --report   # plus the layer stack and the measured module graph
+python tools/check_seams.py --repo .  # the seam gate: the include rules of tools/check_seams.toml
 ```
 
 The check is registered as the CTest test `test_arch` in every checkout, because the engine is

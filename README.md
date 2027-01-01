@@ -208,11 +208,12 @@ importer's vertex order. Two `aether-validate` command-line tests
 fixtures `fixtures/lights.scene.toml` and `fixtures/lights_rejected.scene.toml`) are also
 registered without a label, so `-LE analysis` selects **215** tests.
 
-Four tests can carry the label `analysis`: `test_tidy` is registered whenever Python is found;
-`test_arch` and `test_docs_refs` are always registered, because their engines are vendored in
-`tools/` and the CI lint job runs both; `test_dead` is registered where the sibling checkouts
-exist next to the repository, since its family mode is what keeps a header that only another
-repository includes from being reported. `test_tidy` skips itself (exit code 77) when clang-tidy
+Six tests can carry the label `analysis`: `test_tidy` is registered whenever Python is found;
+`test_arch`, `test_docs_refs`, `test_seams` and `test_check_seams` are always registered, because
+their engines are vendored in `tools/` and the CI lint job runs the gates; `test_dead` is
+registered where the sibling checkouts exist next to the repository, since its family mode is
+what keeps a header that only another repository includes from being reported. `test_tidy` skips
+itself (exit code 77) when clang-tidy
 is missing: `tools/check_tidy.py` resolves clang-tidy through Visual Studio (`vswhere`), so on
 Linux without that installation `test_tidy` skips.
 
@@ -254,6 +255,7 @@ or newer**.
 |-------|---------|---------|
 | clang-tidy | `python tools/check_tidy.py` | Findings of the categories `clang-diagnostic-*`, `clang-analyzer-*` and `bugprone-*`; the other categories are summarized only |
 | Architecture | `python tools/check_arch.py` | A violation of the contract in [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Seams | `python tools/check_seams.py` | An include that breaks a rule of `tools/check_seams.toml` (here: the plain-data layer includes no reader) |
 | Dead code | `python tools/check_dead.py` | Orphan headers, sources that are never compiled, FetchContent declarations that are never consumed |
 
 Each exits with 0 when clean and 1 on findings. Options, skip codes and outputs are described in
@@ -290,7 +292,8 @@ The lint job fails when clang-format would change a file, when cppcheck reports 
 severity, when ruff or bandit report a finding over `tools/`, when the vcpkg advisory gate
 (`Harmonia/tools/check_vcpkg_advisories.py`, run from the Harmonia checkout the job fetches, against
 this repository's `vcpkg.json`) finds a known advisory in the pinned dependency closure, when the
-architecture gate (`python tools/check_arch.py --repo . --doc ARCHITECTURE.md`) or the documentation
+architecture gate (`python tools/check_arch.py --repo . --doc ARCHITECTURE.md`), the seam gate
+(`python tools/check_seams.py --repo .`) or the documentation
 gate (`python tools/check_docs_refs.py . --strict`) reports a finding, when a Mermaid diagram does
 not parse or render (`tools/mermaid/check_mermaid.mjs`), or when actionlint or yamllint report a
 problem in the workflow files. The ruff rule set is in `ruff.toml` and is the same in all five
@@ -304,6 +307,7 @@ clang-format --dry-run --Werror --style=file <source files>   # src/, tests/, *.
 ruff check tools/
 bandit -r tools/ -q --skip B101,B314,B404,B405,B603,B607
 python tools/check_arch.py --repo . --doc ARCHITECTURE.md
+python tools/check_seams.py --repo .
 python tools/check_docs_refs.py . --strict
 ```
 
@@ -739,12 +743,16 @@ never modified; each function returns its result for the time given.
 | `evaluateAtTick(scene, tick)` | The same at `seconds = tick / fps`; the same tick always gives the same result |
 | `evaluateSkins(scene, seconds)`, `evaluateSkinsAtTick(scene, tick)` | One `aether::SkinPose` per skin: the joint matrices in the skinned mesh's object space |
 | `evaluateMorphWeights(scene, seconds)`, `evaluateMorphWeightsAtTick(scene, tick)` | The current weight of every morph target |
-| `evaluateCamera(scene, seconds)`, `evaluateCameraAtTick(scene, tick)` | The camera's position and rotation |
+| `evaluateCamera(scene, seconds)`, `evaluateCameraAtTick(scene, tick)` | An `aether::CameraPose`: the camera's position and rotation |
 
 Each entry point runs its own evaluation; the scene passed in is never modified. A scene without
 tracks evaluates to an unchanged copy. The skin, morph-weight and camera functions return an
 empty result when the scene has no skin, no morph target or no camera placement (no node and
 neither `translate` nor `rotate`).
+
+`aether::SkinPose` and `aether::CameraPose` are plain data, defined in
+`src/aether/types/AnimationPose.hpp` (the plain-data layer): a consumer of an evaluated pose
+includes that header and needs nothing of the reader layer for it.
 
 Every entry point also has a reusable-output overload with a trailing `SceneDesc& out`:
 `evaluate(scene, seconds, out)`, `evaluateAtTick(scene, tick, out)`, `evaluateCameraAtTick(scene, tick, out)`
