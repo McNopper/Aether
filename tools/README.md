@@ -1587,8 +1587,10 @@ code is deleted instead.
 ### check_tidy.py
 
 Runs clang-tidy over every translation unit of `src/` and `tests/` in `build/compile_commands.json`
-(default database; `--db` overrides; `--jobs` sets the parallelism, by default the CPU count minus
-two and at least four).
+(default database; `--db` overrides; `--jobs` sets the parallelism - without it the default is
+`min(cpu_count - 2, HARMONIA_CPU_THREADS)`, the family's CPU headroom cap: half of the machine's
+logical CPUs and at most 8, or the whole-number value of `HARMONIA_CPU_THREADS` between 1 and
+1024, so this lane leaves half of a shared machine to other work).
 It locates clang-tidy through the newest Visual Studio installation (vswhere), so it works on
 Windows. Findings are classified like `.clang-tidy` does: `clang-diagnostic-*`, `clang-analyzer-*`
 and `bugprone-*` fail the run; `modernize-*`, `performance-*` and `portability-*` are counted in a

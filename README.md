@@ -147,14 +147,19 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build
 ```
 
-The repository ships one CMake preset, `win` (Ninja, Release, clang-cl, toolchain from the
-`VCPKG_ROOT` environment variable):
+The repository ships two CMake presets: `win` (Ninja, Release, clang-cl, toolchain from the
+`VCPKG_ROOT` environment variable) and `win-shared`, the same tree with a Ninja job pool of at
+most 8 compile jobs and 2 link jobs for a machine other people or agents build on:
 
 ```powershell
 cmake --preset win
 cmake --build --preset win
 ctest --preset win
 ```
+
+`win-shared` is used the same way (`cmake --preset win-shared`, `cmake --build --preset
+win-shared`); its pools stay in the cache of the tree until
+`cmake --preset win -U CMAKE_JOB_POOLS -U CMAKE_JOB_POOL_COMPILE` removes them.
 
 The library target is `aether`, with the alias `aether::aether`. Aether's own targets get the
 warnings-as-errors settings (`/W4 /WX` for MSVC-style compilers, `-Wall -Wextra -Werror
