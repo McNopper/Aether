@@ -250,8 +250,11 @@ target_include_directories(aether
 )
 
 target_link_libraries(aether
-    PUBLIC slang-math::slang-math
-    PRIVATE aether_project_options tomlplusplus::tomlplusplus
+    # toml++ is a public dependency: the reader layer's public headers (format/SceneParser.hpp,
+    # format/SceneAnimator.hpp, format/MaterialKwTables.hpp, format/toml_readers.hpp) include it, and a
+    # consumer of that layer must see the same include path. The plain-data layer (types/) does not.
+    PUBLIC slang-math::slang-math tomlplusplus::tomlplusplus
+    PRIVATE aether_project_options
 )
 
 # Path to the canonical asset collection that Aether owns (scene/material

@@ -182,15 +182,18 @@ namespace aether {
 class SceneParser {
   public:
     /// Parse @p sceneFile into a SceneDesc.
-    /// Returns std::nullopt only if the file cannot be opened.
+    /// Returns std::nullopt when the file cannot be opened or is not valid TOML, or when a
+    /// structural validation rejects the description (the two-argument form names the reason).
     [[nodiscard]] static std::optional<SceneDesc> parse(const std::filesystem::path& sceneFile);
 
-    /// As parse(), additionally reporting the reason for a structural rejection
-    /// in @p errorMessage (node-graph errors: duplicate node id, unknown parent,
-    /// cycle — each naming the offending node id; animation errors: malformed
-    /// target, unknown node / parameter, unknown interpolation, non-finite
-    /// values, non-ascending times, wrong value arity — each naming the
-    /// track's target). File-open failures leave @p errorMessage untouched.
+    /// As parse(), additionally reporting the reason for a rejection in @p errorMessage: a file
+    /// that cannot be opened or is not valid TOML (`TOML syntax error: ` with the parser's
+    /// description); node-graph errors: duplicate node id, unknown parent, cycle, each naming
+    /// the offending node id; animation errors: malformed target, unknown node / parameter,
+    /// unknown interpolation, non-finite values, non-ascending times, wrong value arity, each
+    /// naming the track's target; section validation errors such as `[haze]` and
+    /// `[render] environment_rotation`, each naming the section. The message is overwritten on
+    /// every call that returns std::nullopt.
     [[nodiscard]] static std::optional<SceneDesc> parse(const std::filesystem::path& sceneFile,
                                                         std::string* errorMessage);
 };
