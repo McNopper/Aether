@@ -22,19 +22,22 @@ Checks:
     the Mapping nodes before it (constant, type Point, about the view axis; reroutes followed; a muted
     node is the identity) folded into `uv_scale` / `uv_rotation` / `uv_translation`; `extension` as
     `wrap_u` / `wrap_v`; `interpolation` Linear and Closest as `filter`; `projection` Box / Sphere /
-    Tube from `Texture Coordinate.Object` as `box` / `sphere` / `tube`; a UV Map node naming the UV
+    Tube from `Texture Coordinate.Object` as `box` / `sphere` / `tube`, exported exactly - Aether's
+    projections are Blender's, and a Blender CPU render of a unit cube under each projection is the
+    oracle the engine's shader function is tested against (Harmonia `tools/texture_coordinates_oracle.py`);
+    the same projection shown again by `build_node` and read back; a UV Map node naming the UV
     layer the OBJ carries as the `uv` projection; the library, the report (`metadata` and
     `approximations` per texture) and the console (one line per approximation) agree, and the library
-    is the shared writer's file byte for byte; a node at its defaults writes no metadata key;
+    is the shared writer's file byte for byte; a node at its defaults writes no metadata key, and a
+    projection writes none and reports no approximation;
   * what is exported although it is not exact is said so: interpolation Cubic and Smart as
-    `filter = linear`, and the three projections (Aether's definitions, not Cycles' - see the module
-    docstring of `openpbr_materials`), each as an `approximations` entry in the report and a console line;
+    `filter = linear`, each as an `approximations` entry in the report and a console line;
   * what is not exact is refused with a message that names the node and the setting - never
     approximated: a graph that is not one of the exact shapes; a transform that is not a
     scale-rotation-translation triple about the view axis (a rotation before a non-uniform scale, a
     Mapping node of another type, a linked or missing input, a rotation about X or Y), a transform
     together with a projection, the parts of a texture mapping Aether has no key for (vector type,
-    projection, axes, clamp), a `projection_blend`, a vector from another coordinate system (another
+    projection, axes, clamp), a `projection_blend` other than Blender's default of 0, a vector from another coordinate system (another
     Texture Coordinate output, a Texture Coordinate bound to another object or reading the instancer's
     parent, a node that computes a vector, a UV Map node naming a layer the export does not carry),
     `color_mapping`, an image layer or pass, a Normal Map node that names a UV layer, a data map in a
@@ -440,7 +443,8 @@ for interpolation, keys, approximated in (("Linear", {}, 0), ("Closest", {"filte
              lambda m, i, interpolation=interpolation: setattr(i, "interpolation", interpolation))
 
 for projection, token in (("BOX", "box"), ("SPHERE", "sphere"), ("TUBE", "tube")):
-    register(f"projection {projection}", {"projection": token}, 1, None,
+    # Exact since T5b: Aether's projections are Blender's; no approximation is reported.
+    register(f"projection {projection}", {"projection": token}, 0, None,
              lambda m, i, projection=projection: (setattr(i, "projection", projection), chain_mapping(m, i, output="Object")))
     register(f"projection {projection} fed by UV", None, 0, ("'UV'", "Object output", f"{projection.lower()} projection"),
              lambda m, i, projection=projection: (setattr(i, "projection", projection), chain_mapping(m, i, output="UV")))
@@ -448,8 +452,8 @@ for projection, token in (("BOX", "box"), ("SPHERE", "sphere"), ("TUBE", "tube")
              lambda m, i, projection=projection: (setattr(i, "projection", projection), chain_mapping(m, i, scale=(2.0, 1.0, 1.0), output="Object")))
     register(f"projection {projection} with the node's own transform", None, 0, ("Image Texture", "texture mapping", "Flat projection"),
              lambda m, i, projection=projection: (setattr(i, "projection", projection), chain_mapping(m, i, output="Object"), set_own(i, translation=(F01, 0.0, 0.0))))
-register("a box projection with a blend", None, 0, ("Image Texture", "projection_blend = 0.25"),
-         lambda m, i: (setattr(i, "projection", "BOX"), chain_mapping(m, i, output="Object"), setattr(i, "projection_blend", 0.25)))
+    register(f"projection {projection} with a blend", None, 0, ("Image Texture", "projection_blend = 0.25", "default blend of 0", "no Aether key"),
+             lambda m, i, projection=projection: (setattr(i, "projection", projection), chain_mapping(m, i, output="Object"), setattr(i, "projection_blend", 0.25)))
 register("a projection without a vector", None, 0, ("Image Texture", "projection = 'BOX'", "nothing feeds", "Object output"),
          lambda m, i: setattr(i, "projection", "BOX"))
 for output in ("Generated", "Normal", "Camera", "Window", "Reflection"):
@@ -1036,9 +1040,10 @@ with tempfile.TemporaryDirectory() as temp_dir:
             for text in record.approximations:
                 refused(text, f"material 'Exported: {label}'", "map_base_color", "approximation: the Image Texture node", "'Image Texture'", "'orm.png'")
             if label.startswith("projection ") and label.count(" ") == 2:
+                # Exact since T5b: a projection is exported with no approximation, on the map or the material.
                 projection = label.split()[1]
-                refused(record.approximations[0], f"projects with '{projection}'", f"projection = '{PROJECTION_TOKENS[projection]}'", "an approximation")
-                refused(record.approximations[0], *(( "|n|", "projection_blend = 0") if projection == "BOX" else ("(0.5, 0.5, 0.5)", "quarter turn")))
+                check(texture.approximations == [] and record.approximations == [], f"{label}: a projection is reported as an approximation: {record.approximations}")
+                check(PROJECTION_TOKENS[projection] == keys["projection"], f"{label}: exported {keys}, expected projection {PROJECTION_TOKENS[projection]!r}")
             if label.startswith("interpolation ") and approximations:
                 refused(record.approximations[0], f"interpolates with '{label.split()[1]}'", "filter = 'linear'", "no cubic filter")
     for label in REFUSED_CASES:
@@ -1110,12 +1115,25 @@ with tempfile.TemporaryDirectory() as temp_dir:
         check(image.extension == "EXTEND" and image.interpolation == "Closest", f"build_node's image node: extension {image.extension}, interpolation {image.interpolation}")
         check(transform.bl_idname == "ShaderNodeMapping" and transform.vector_type == "POINT" and transform.inputs["Vector"].links[0].from_node.bl_idname == "ShaderNodeTexCoord",
               f"build_node's transform is not a Mapping node after Texture Coordinate.UV: {transform}")
-        for token in ("box", "sphere", "tube"):
+        for token, blender_token in (("box", "BOX"), ("sphere", "SPHERE"), ("tube", "TUBE")):
+            # A projection is Blender's own: shown as the node's projection of Texture Coordinate.Object, no
+            # Mapping node and no V flip (the projection carries the V convention), and read back as the token.
+            tree = bpy.data.node_groups.new(f"projected {token}", "ShaderNodeTree")
+            adapter.build_node(tree, {"map_base_color": "albedo.png", "map_base_color_projection": token}, images)
+            image = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeTexImage" and n.image.name == "albedo.png")
+            check(image.projection == blender_token, f"build_node showed {token} as projection {image.projection!r}")
+            check(image.inputs["Vector"].is_linked and image.inputs["Vector"].links[0].from_node.bl_idname == "ShaderNodeTexCoord"
+                  and image.inputs["Vector"].links[0].from_socket.name == "Object", f"build_node's {token} projection does not take Texture Coordinate.Object: {image.inputs['Vector'].links[0].from_node if image.inputs['Vector'].is_linked else None}")
+            check(not any(n.bl_idname == "ShaderNodeMapping" for n in tree.nodes), f"build_node put a Mapping node before a {token} projection: {[n.name for n in tree.nodes]}")
+            back = adapter.material_parameters(build_material(f"Projected {token}", {"map_base_color": "albedo.png", "map_base_color_projection": token}, images, flip_v=False), scene)
+            same_metadata(metadata_of(back), {"projection": token}, f"a {token} projection built with the node and exported again")
+            # A projection together with a UV transform is not what Blender does (it transforms the vector before
+            # it projects it): refused, naming the key.
             try:
-                adapter.build_node(bpy.data.node_groups.new("x", "ShaderNodeTree"), {"map_base_color": "albedo.png", "map_base_color_projection": token}, images)
-                raise AssertionError(f"build_node showed {token}")
+                adapter.build_node(bpy.data.node_groups.new("y", "ShaderNodeTree"), {"map_base_color": "albedo.png", "map_base_color_projection": token, "map_base_color_uv_scale": [2.0, 1.0]}, images)
+                raise AssertionError(f"build_node showed {token} with a transform")
             except ConversionError as error:
-                refused(str(error), "map_base_color_projection", f"{token!r}", "Aether's definitions")
+                refused(str(error), "map_base_color_projection", f"{token!r}", "before it projects", "uv projection")
         try:
             adapter.build_node(bpy.data.node_groups.new("x", "ShaderNodeTree"), {"map_base_color": "albedo.png", "map_base_color_wrap_u": "clamp", "map_base_color_wrap_v": "mirror"}, images)
             raise AssertionError("build_node showed two wrap modes")
@@ -1131,7 +1149,7 @@ with tempfile.TemporaryDirectory() as temp_dir:
         # any other: Location (0, 1) and Scale (1, -1) fold to the engine's V flip itself.
         back = adapter.material_parameters(build_material("Flipped", {"map_base_color": "albedo.png"}, images, flip_v=True), scene)
         same_metadata(metadata_of(back), {"uv_scale": [1.0, -1.0], "uv_translation": [0.0, 1.0]}, "a V-flipped graph read back")
-        print("build_node: a map's transform, wrap and filter are shown in the node graph and read back; a projection other than uv and two wrap modes are refused")
+        print("build_node: a map's transform, wrap and filter are shown in the node graph and read back; a projection is the node's own projection of Texture Coordinate.Object and reads back; a projection with a transform and two wrap modes are refused")
 
 
     # A Normal Map node that names a UV layer, or is in the DirectX convention; `base` in either position.

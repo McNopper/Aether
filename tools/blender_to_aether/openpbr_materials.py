@@ -34,20 +34,21 @@ What is exact, and therefore exported as a texture reference:
   Mapping nodes before it, folded into one `<map>_uv_scale` / `_uv_rotation` / `_uv_translation`
   triple; `extension` as `<map>_wrap_u` and `_wrap_v`; `interpolation` Linear or Closest as
   `<map>_filter`; the vector from `Texture Coordinate.UV` (or a UV Map node naming the UV layer the
-  exported OBJ carries) as the `uv` projection.
+  exported OBJ carries) as the `uv` projection; `projection` Box, Sphere or Tube with the vector from
+  `Texture Coordinate.Object` as `<map>_projection = box` / `sphere` / `tube`. Aether's projections
+  ARE Blender's (the Cycles kernel of build c90c5498ec8d, `svm_node_tex_image_mapping` and
+  `svm_node_tex_image_box`, EEVEE's `gpu_shader_material_tex_image.bsl.hh`): the box picks one
+  axis plane by the object-space normal at the default `projection_blend` of 0, sphere and tube take
+  the direction from the object-space point (0.5, 0.5, 0.5) after Blender's `texco_remap_square`; the
+  engine evaluates them in the object space of the instance, in its Y-up axes (Blender `(x, y, z)` is
+  Aether `(x, z, -y)`, the conversion the mesh export makes), with the V flip every image lookup goes
+  through (`engine_space_transform`). The exporter converts nothing; a Blender CPU render of a unit
+  cube under each projection is the oracle the engine's shader function is tested against.
 
 What is exported as an approximation and said so, in the report (`approximations`) and on the console:
 
 * `interpolation` Cubic or Smart as `<map>_filter = linear`: Aether has a bilinear or a nearest
-  filter and no cubic one;
-* `projection` Box, Sphere or Tube with the vector from `Texture Coordinate.Object` as
-  `<map>_projection = box` / `sphere` / `tube`: Aether's projections are its own definitions (Aether
-  README, Texture metadata). Box blends three planar coordinates with the weights |n| / sum(|n|) in
-  one lookup where Cycles samples three planes and blends the colours, switching hard at the default
-  `projection_blend` of 0; sphere and tube measure the direction from the object origin with
-  `u = 0.5` toward +X where Cycles remaps the vector from [0, 1] to [-1, 1] first (its centre is
-  the object-space point (0.5, 0.5, 0.5)) and puts `u = 0.5` toward +Y (Cycles `map_to_sphere` /
-  `map_to_tube`, `svm_node_tex_image_box`; EEVEE's `point_map_to_sphere` / `tex_box_sample_*`).
+  filter and no cubic one.
 
 What is refused, never approximated, with a ConversionError that names the node:
 
@@ -66,7 +67,9 @@ What is refused, never approximated, with a ConversionError that names the node:
   together with a box, sphere or tube projection (Blender transforms the vector before it projects
   it, Aether the projected coordinates); the parts of an Image Texture node's own texture mapping
   Aether has no key for: its vector type, projection and axes, and its clamp; a `projection_blend`
-  other than 0; `color_mapping`; the layer or pass it reads from a multilayer image;
+  other than 0 (0 is Blender's default, the hard switch between the planes; a blend mixes the three
+  planes' colors, which is not a texture-coordinate lookup and has no Aether key); `color_mapping`;
+  the layer or pass it reads from a multilayer image;
 * a data map (every map but those of the colour inputs) whose image is in a colour space: Aether
   reads such a map as raw numbers (`data`), so the image has to be Non-Color in Blender;
 * a map of a length input, unless one scene unit is that input's OpenPBR unit: Blender measures the
@@ -98,8 +101,8 @@ import numpy as np
 
 from scene_to_aether.format import ConversionError
 from scene_to_aether.openpbr import (
-    CENTIMETRE, COLOR3, DATA, DESCRIPTION, FLOAT, INPUTS, MICROMETRE, SRGB, TAGS, TEXTURABLE, VECTOR3, convert_length,
-    default_colorspace, input_of_map, length_from_metres, texture_metadata_of, validate_parameters,
+    CENTIMETRE, COLOR3, DATA, DESCRIPTION, FLOAT, INPUTS, MICROMETRE, SRGB, TAGS, TEXTURABLE, TEXTURE_PROJECTIONS, VECTOR3,
+    convert_length, default_colorspace, input_of_map, length_from_metres, texture_metadata_of, validate_parameters,
 )
 
 SURFACE_NODE = "ShaderNodeBsdfOpenPBR"
@@ -163,10 +166,11 @@ WRAP_MODES = {"REPEAT": "repeat", "EXTEND": "clamp", "CLIP": "border", "MIRROR":
 # `<map>_filter`: Linear and Closest are Aether's two filters; Cubic and Smart have no counterpart.
 FILTERS = {"Linear": "linear", "Closest": "nearest"}
 CUBIC_FILTERS = ("Cubic", "Smart")
-# `<map>_projection`: Flat is the `uv` projection, the default (no key). The others are Aether's own
-# definitions (the module docstring): exported, and reported as an approximation.
+# `<map>_projection`: Flat is the `uv` projection, the default (no key). The others are Blender's own
+# projections, which Aether evaluates as Cycles does (the module docstring): exported exactly.
 PROJECTIONS = {"BOX": "box", "SPHERE": "sphere", "TUBE": "tube"}
 PROJECTION_VECTORS = {"FLAT": "UV", "BOX": "Object", "SPHERE": "Object", "TUBE": "Object"}
+BLENDER_PROJECTIONS = {token: projection for projection, token in PROJECTIONS.items()}
 TEX_COORD_NODE = "ShaderNodeTexCoord"
 UV_MAP_NODE = "ShaderNodeUVMap"
 MAPPING_NODE = "ShaderNodeMapping"
@@ -329,8 +333,7 @@ class MaterialExport:
     equivalent; `refused` says why, nothing is exported) or `skipped-non-openpbr` (the surface is another shader
     or nothing feeds it). `warnings` names what Blender set and Aether has no equivalent for, `notices` what
     the export did to a texture that the user should know (a DirectX normal map it converted), `approximations`
-    what the export wrote although it is not exact (a cubic filter as linear, a box / sphere / tube projection),
-    `ignored_outputs` the Material Output inputs that hold a graph Aether does not export, `textures` the maps
+    what the export wrote although it is not exact (a cubic filter as linear), `ignored_outputs` the Material Output inputs that hold a graph Aether does not export, `textures` the maps
     written. A material's custom properties `description` and `tags` are read like an object's: both are
     written to the material table and listed here.
     """
@@ -614,33 +617,18 @@ def _check_vector_source(socket, projection, uv_layers, stages) -> None:
     )
 
 
-PROJECTION_APPROXIMATIONS = {
-    "BOX": "projects with 'BOX': Aether's box projection is its own definition - one lookup at the three planar "
-           "coordinates blended with the weights |n| / (|n.x| + |n.y| + |n.z|) - where Cycles samples the three planes "
-           "and blends the colours, switching hard between them at projection_blend = 0 and mirroring u on the sides "
-           "the normal faces away from; the map is exported with projection = 'box', an approximation",
-    "SPHERE": "projects with 'SPHERE': Aether's sphere projection takes the direction from the object origin and puts "
-              "u = 0.5 toward +X, where Cycles remaps the vector from [0, 1] to [-1, 1] first (its centre is the "
-              "object-space point (0.5, 0.5, 0.5)) and puts u = 0.5 toward +Y: the same texel is a quarter turn off; "
-              "the map is exported with projection = 'sphere', an approximation",
-    "TUBE": "projects with 'TUBE': Aether's tube projection takes the direction from the object origin, puts u = 0.5 "
-            "toward +X and spans v = 0 at z = -1, where Cycles remaps the vector from [0, 1] to [-1, 1] first (its "
-            "axis is the object-space line x = y = 0.5), puts u = 0.5 toward +Y and has v = 0 at z = 0: the map is "
-            "exported with projection = 'tube', an approximation",
-}
-
-
 def _texture_sampling(node, uv_layers, flip_v: bool) -> tuple[dict[str, object], list[str]]:
     """How an Image Texture node samples its image: the `<map>_<key>` sampling metadata of Aether that differs from
     the defaults (Aether README, Texture metadata), as key -> value without the map, and the approximations among
     them, one sentence each.
 
-    The projection comes from the node's `projection` and the coordinate system that feeds it; the transform is the
+    The projection comes from the node's `projection` and the coordinate system that feeds it - Box, Sphere and
+    Tube from `Texture Coordinate.Object` are exported exactly, Aether evaluates them as Cycles does; the transform is the
     chain of Mapping nodes before the node folded with the node's own texture mapping (`compose_transforms`), then
     converted into the texture coordinates of the exported OBJ (`engine_space_transform`); `extension` is the wrap
     mode of both axes and `interpolation` the filter. Refused, naming the node: a setting Aether has no key for, a
     vector from another coordinate system, a transform that is not a triple about the view axis, a transform
-    together with a projection other than Flat, and a `projection_blend` other than 0."""
+    together with a projection other than Flat, and a `projection_blend` other than Blender's default of 0."""
 
     settings = _unexported_texture_settings(node)
     if settings:
@@ -662,7 +650,9 @@ def _texture_sampling(node, uv_layers, flip_v: bool) -> tuple[dict[str, object],
     if projection != TEXTURE_PROJECTION and node.projection_blend != 0.0:
         raise ConversionError(
             f"the Image Texture node {node.name!r} of image {node.image.name!r} sets projection_blend = "
-            f"{node.projection_blend:g}: Aether's box projection blends with fixed weights and has no key for the blend"
+            f"{node.projection_blend:g}: Aether's box projection is Blender's at the default blend of 0, the hard switch "
+            "between the planes; a blend mixes the colors of the three planes, which is not a texture-coordinate lookup "
+            "and has no Aether key"
         )
     stages, source = _vector_chain(node)
     if stages and source is None:
@@ -711,8 +701,7 @@ def _texture_sampling(node, uv_layers, flip_v: bool) -> tuple[dict[str, object],
             "Aether's filters are linear and nearest, and this one has no equivalent"
         )
     if projection != TEXTURE_PROJECTION:
-        metadata["projection"] = PROJECTIONS[projection]
-        approximations.append(f"the Image Texture node {node.name!r} of image {node.image.name!r} {PROJECTION_APPROXIMATIONS[projection]}")
+        metadata["projection"] = PROJECTIONS[projection]  # exact: Aether's projections are Blender's
     return metadata, approximations
 
 
@@ -1159,7 +1148,7 @@ def export_material(
     copied under `texture_dir` (their paths are relative to the library beside it) or, with
     `copy_textures=False`, referenced where they are. `scene` supplies the unit scale. A graph without an
     exact Aether equivalent is `REFUSED` with the message that names the node; what is written although it
-    is not exact - a cubic filter as linear, a box / sphere / tube projection - is listed in `approximations`.
+    is not exact - a cubic filter as linear - is listed in `approximations`.
     A normal map the Normal Map node reads in the DirectX convention is copied with its green channel
     flipped into `<stem>_opengl.<ext>` (`TextureExport.conversion`, and a line in `notices`); a copy that
     Blender does not write back exactly is refused with the message that names the image and its format.
@@ -1302,10 +1291,12 @@ BLENDER_FILTER = {"linear": TEXTURE_INTERPOLATION, "nearest": "Closest"}
 
 def _blender_sampling(map_key: str, params: Mapping[str, object]) -> tuple[str, str, UvTransform]:
     """How an Image Texture node in Blender samples the map `map_key` of an Aether table to show what Aether renders:
-    its extension, its interpolation and its transform in Blender's UV space, from the map's `_wrap_u` / `_wrap_v`,
-    `_filter` and `_uv_*` keys (the defaults where the table has none). A projection other than `uv` cannot be shown -
-    Blender's Image Texture node projects differently - and two wrap modes cannot either, Blender having one extension
-    for both axes; both are refused, naming the key."""
+    its extension, its interpolation, its transform in Blender's UV space and its projection, from the map's
+    `_wrap_u` / `_wrap_v`, `_filter`, `_uv_*` and `_projection` keys (the defaults where the table has none). The
+    projections are Blender's own (the module docstring), so `box`, `sphere` and `tube` are shown as the node's
+    projection of the object space; a projection together with a UV transform cannot be shown - Blender transforms
+    the vector before it projects it, Aether the projected coordinates - and two wrap modes cannot either, Blender
+    having one extension for both axes; both are refused, naming the key."""
 
     wrap_u = params.get(f"{map_key}_wrap_u", "repeat")
     wrap_v = params.get(f"{map_key}_wrap_v", "repeat")
@@ -1315,29 +1306,35 @@ def _blender_sampling(map_key: str, params: Mapping[str, object]) -> tuple[str, 
             "both axes, so the map cannot be shown with two wrap modes"
         )
     projection = params.get(f"{map_key}_projection", "uv")
-    if projection != "uv":
-        raise ConversionError(
-            f"{map_key}_projection = {projection!r}: Aether's box, sphere and tube projections are Aether's definitions "
-            "and Blender's Image Texture node projects differently, so the map cannot be shown as Aether samples it"
-        )
+    if projection not in TEXTURE_PROJECTIONS:
+        raise ConversionError(f"{map_key}_projection = {projection!r} is not one of {', '.join(TEXTURE_PROJECTIONS)}")
     transform = UvTransform(
         tuple(float(value) for value in params.get(f"{map_key}_uv_scale", (1.0, 1.0))),
         math.radians(float(params.get(f"{map_key}_uv_rotation", 0.0))),
         tuple(float(value) for value in params.get(f"{map_key}_uv_translation", (0.0, 0.0))),
     )
-    return BLENDER_WRAP[wrap_u], BLENDER_FILTER[params.get(f"{map_key}_filter", "linear")], engine_space_transform(transform)
+    if projection != "uv" and not transform.is_identity():
+        raise ConversionError(
+            f"{map_key}_projection = {projection!r} with a uv_scale, uv_rotation or uv_translation: Blender transforms the "
+            "vector before it projects it and Aether the projected coordinates, so the two agree only for the uv projection; "
+            "the map cannot be shown as Aether samples it"
+        )
+    return BLENDER_WRAP[wrap_u], BLENDER_FILTER[params.get(f"{map_key}_filter", "linear")], engine_space_transform(transform), projection
 
 
 def build_node(tree, params: Mapping[str, object], base_dir: Path, *, scale_length: float = 1.0, flip_v: bool = True):
     """Create an OpenPBR Surface node in `tree` from an Aether parameter table and return it.
 
     Textures load from `base_dir`; a map's colour space is its `_colorspace`, and its sampling metadata is shown:
-    the wrap mode and the filter on the Image Texture node, the UV transform through a Mapping node in Blender's UV
-    space (`_blender_sampling`, the inverse of the export's conversion). Aether numbers the rows of an image from
-    `v = 0` and Blender from `v = 1`. With `flip_v` (the default) every image is read through a Mapping node that
-    flips V after the transform, which is right for a mesh imported from an Aether OBJ as it is. A mesh this add-on
-    exported to Aether already carries the flipped V (`flip_uv_v`); for it pass `flip_v=False`. Such a graph is what
-    `material_parameters` reads back. A projection other than `uv` is refused: Blender's node projects differently.
+    the wrap mode, the filter and the projection on the Image Texture node, the UV transform through a Mapping node
+    in Blender's UV space (`_blender_sampling`, the inverse of the export's conversion). Aether numbers the rows
+    of an image from `v = 0` and Blender from `v = 1`. With `flip_v` (the default) every `uv`-projected image is
+    read through a Mapping node that flips V after the transform, which is right for a mesh imported from an
+    Aether OBJ as it is. A mesh this add-on exported to Aether already carries the flipped V (`flip_uv_v`); for
+    it pass `flip_v=False`. Such a graph is what `material_parameters` reads back. A `box`, `sphere` or `tube`
+    projection is the node's own projection of `Texture Coordinate.Object` - Blender's projections, which Aether
+    evaluates as Cycles does - and takes neither the V flip nor a transform (a transform with a projection is
+    refused, `_blender_sampling`).
     """
 
     validate_parameters(params, "material")
@@ -1358,10 +1355,17 @@ def build_node(tree, params: Mapping[str, object], base_dir: Path, *, scale_leng
         image.colorspace_settings.name = _BLENDER_NAME_OF[colorspace]
         texture = tree.nodes.new("ShaderNodeTexImage")
         texture.image = image
-        extension, interpolation, transform = _blender_sampling(map_key, params)
+        extension, interpolation, transform, projection = _blender_sampling(map_key, params)
         texture.extension = extension
         texture.interpolation = interpolation
         vector = None  # the socket that feeds the image's Vector: None leaves the mesh's UV as it is
+        if projection != "uv":
+            # The node projects the object space itself, as the engine does; no transform and no V flip apply.
+            texture.projection = BLENDER_PROJECTIONS[projection]
+            if coordinates is None:
+                coordinates = tree.nodes.new(TEX_COORD_NODE)
+            tree.links.new(coordinates.outputs["Object"], texture.inputs["Vector"])
+            return texture
         if not transform.is_identity() or flip_v:
             if coordinates is None:
                 coordinates = tree.nodes.new(TEX_COORD_NODE)

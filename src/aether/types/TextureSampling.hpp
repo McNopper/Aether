@@ -23,12 +23,13 @@ enum class TextureFilter : std::uint8_t {
 };
 
 /// Where the texture coordinates of a map come from (`<map>_projection`): the texture coordinates
-/// of the mesh, or the object space of the instance (Aether README, Texture conventions).
+/// of the mesh, or the object space of the instance through one of Blender's Image Texture node
+/// projections (Aether README, Texture metadata).
 enum class TextureProjection : std::uint8_t {
-    UV = 0, ///< "uv"
-    Box,    ///< "box"    — triplanar blend by the object-space normal
-    Sphere, ///< "sphere" — direction from the object origin
-    Tube,   ///< "tube"   — angle about the object axis plus height
+    UV = 0, ///< "uv"     — the mesh texture coordinates
+    Box,    ///< "box"    — one of the three axis planes, by the object-space normal (projection_blend 0)
+    Sphere, ///< "sphere" — the direction from the object-space point (0.5, 0.5, -0.5)
+    Tube,   ///< "tube"   — the direction about the axis through that point, plus the height
 };
 
 /// Parse a wrap token. Returns nullopt for unknown tokens — callers decide how to report it.

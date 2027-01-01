@@ -51,7 +51,10 @@ struct TextureRef {
     TextureFilter filter = TextureFilter::Linear; ///< `map_X_filter`, default "linear"
 
     // ── projection: where the texture coordinates come from, before the UV transform ──
-    TextureProjection projection = TextureProjection::UV; ///< `map_X_projection`, default "uv"
+    /// `map_X_projection`, default "uv". The other three are Blender's Image Texture node projections
+    /// in the object space of the instance (Aether README, Texture metadata); a Blender material's
+    /// `projection_blend` other than 0 has no key and is refused by the exporter.
+    TextureProjection projection = TextureProjection::UV;
 
     [[nodiscard]] bool empty() const noexcept { return path.empty(); }
 };

@@ -1289,24 +1289,54 @@ wrong type (a number for a two-number key, a non-string for a token) keeps the d
 like a wrong-typed colorspace token, and is reported on stderr; an unknown token
 (`wrap_u = "tile"`) too. The load never fails because of a metadata key.
 
-**Projections in object space.** Aether is Y-up. The object space of an instance is the space its
-mesh was authored in, before the instance's transform. Blender's object space is Z-up; a Blender
-exporter converts Blender `(x, y, z)` into Aether `(x, z, −y)`. With `p` the object-space position
-of the shaded point and `n` its object-space geometric normal (the outward normal of the hit
-triangle; for a sphere `normalize(p)`), `d = normalize(p)`, and `atan2` in radians:
+**Projections in object space.** The three projections are Blender's Image Texture node
+projections as Cycles evaluates them at the node's default `projection_blend` of 0 (Blender build
+`c90c5498ec8d`: `texco_remap_square`, `svm_node_tex_image_mapping` and `svm_node_tex_image_box` in
+Cycles' kernel svm/image.h, `map_to_sphere` and `map_to_tube` in Cycles' util/math_float3.h; EEVEE's
+`gpu_shader_material_tex_image.bsl.hh` carries the same formulas), so a Blender material with a
+projected texture round-trips. Aether is Y-up: the object
+space of an instance is the space its mesh was authored in, before the instance's transform, and a
+Blender exporter converts Blender `(x, y, z)` into Aether `(x, z, −y)`. The engine samples the
+first row of an image at `v = 0` where Blender samples it at `v = 1` (the V flip of the OBJ
+export), so the engine's `v` is Blender's `1 − v`. With `p` the object-space position of the shaded
+point, `n` its object-space geometric normal (the outward normal of the hit triangle; for a sphere
+`normalize(p)`), `c = 2p − (1, 1, −1)` (Blender's `texco_remap_square`, `(co − 0.5) · 2`: the vector
+remapped from the unit box to `[−1, 1]³`, twice the offset from the object-space point that is
+Blender's `(0.5, 0.5, 0.5)`, Aether `(0.5, 0.5, −0.5)`), and `atan2` in radians:
 
 | Projection | `u` | `v` | Definition |
 |------------|-----|-----|------------|
-| `sphere` | `atan2(−d.z, d.x) / (2π) + 0.5` | `acos(d.y) / π` | Cycles' spherical projection, in Aether axes: the longitude about the object's Y axis, `u = 0.5` toward +X, increasing from +X toward −Z; the latitude from the +Y pole (`v = 0`) to the −Y pole (`v = 1`) |
-| `tube` | `atan2(−d.z, d.x) / (2π) + 0.5` | `(p.y + 1) / 2` | Cycles' tubular projection, in Aether axes: the same longitude; the height along the object's Y axis from −1 (`v = 0`) to 1 (`v = 1`), unbounded beyond |
-| `box` | see below | | **Aether's definition:** a triplanar blend of three planar projections with the weights `w = |n| / (|n.x| + |n.y| + |n.z|)`: `uv = w.x * (−p.z, p.y) + w.y * (p.x, −p.z) + w.z * (p.x, p.y)` — the planes facing X, Y and Z, each with the texture upright along the object's Y axis on the side planes. Cycles' box projection carries a blend control Aether does not have; the `|n|` weights are its fully soft limit |
+| `sphere` | `0.5 − atan2(c.x, −c.z) / (2π)` | `acos(c.y / \|c\|) / π` | Blender's sphere projection about the object's Y axis (Blender's Z): `u = 0.5` toward +Z and `0.25` toward +X, increasing from +Z toward +X; the latitude from the +Y pole (`v = 0`) to the −Y pole (`v = 1`). `(0, 0)` at `c = 0`; `u = 0` on the axis `c.x = c.z = 0` |
+| `tube` | `0.5 − atan2(c.x, −c.z) / (2π)` | `1 − p.y` | Blender's tube projection about the axis through the same point: the same longitude; the height is Blender's `v = z`, the object-space Y coordinate, `v = 0` at `p.y = 1` and `v = 1` at `p.y = 0`, unbounded beyond. `(0, 0)` on the axis |
+| `box` | see below | | Blender's box projection at `projection_blend = 0`: one of the three axis planes, picked by the object-space normal |
 
-The sphere and tube rows give the same `(u, v)` as Cycles' kernel on the Blender-space point:
-`u = atan2(d_b.y, d_b.x) / (2π) + 0.5` and `v = acos(d_b.z) / π` (sphere) or
-`(p_b.z + 1) / 2` (tube) with `d_b = normalize(p_b)` and `p_b = (p.x, −p.z, p.y)`. The three
-projections need the object space of the instance at the shaded point; a renderer's path that has
-no object-space data must refuse a projection other than `uv` for that material instead of
-sampling the mesh coordinates.
+The box projection takes the plane of the component of `|n|` that is greater than both others, in
+Blender's order X, Y, Z (Aether `x`, `z`, `y`); when none is (a tie), the X plane. The coordinates
+of the plane, in Aether axes:
+
+| Plane (Blender's) | when | `u` | `v` |
+|-------------------|------|-----|-----|
+| X | `\|n.x\| > \|n.z\|` and `\|n.x\| > \|n.y\|` | `n.x < 0 ? 1 + p.z : −p.z` | `1 − p.y` |
+| Y | `\|n.z\| > \|n.x\|` and `\|n.z\| > \|n.y\|` | `n.z < 0 ? 1 − p.x : p.x` | `1 − p.y` |
+| Z | `\|n.y\| > \|n.x\|` and `\|n.y\| > \|n.z\|` | `n.y > 0 ? 1 + p.z : −p.z` | `1 − p.x` |
+
+`u` of a plane is Blender's `y` or `1 − y` (`y = −p.z`), `x` or `1 − x`: Blender mirrors `u` on
+the sides the normal faces away from, so the texture reads upright on every side. A
+`projection_blend` other than 0 blends the three planes' colors in Blender; Aether has no key for
+it and the exporter refuses it.
+
+The sphere and tube rows give the same texel as Cycles' kernel on the Blender-space point
+`p_b = (p.x, −p.z, p.y)`: Cycles samples `u = 0.5 − atan2(co.x, co.y) / (2π)` and
+`v = 1 − acos(co.z / |co|) / π` (sphere) or `v = p_b.z` (tube) with `co = 2p_b − (0.5, 0.5, 0.5)`,
+which is the table's `(u, v)` with `v → 1 − v`. The three projections need the object space of the
+instance at the shaded point; a renderer's path that has no object-space data must refuse a
+projection other than `uv` for that material instead of sampling the mesh coordinates.
+
+At an exact texel boundary under `nearest` the edge texel is the sampler's choice: a face at
+`p.y = 1` under `tube`, for instance, has `v = 0` for the engine and `v = 1` for Blender, both an
+integer, where `repeat` wraps and `nearest` takes the first row of the file in the engine and the
+last in Blender. Under `linear` both blend the two edge texels alike, so the default filter agrees
+there too.
 
 ### OBJ geometry
 

@@ -211,7 +211,7 @@ struct TextureMetadataKind {
 };
 
 /// The seven kinds of per-map texture metadata: the UV transform, the wrap modes, the filter
-/// and the projection (Aether README, Texture conventions). Their defaults are the identity
+/// and the projection (Aether README, Texture metadata). Their defaults are the identity
 /// lookup, the ones of a default-constructed TextureRef.
 inline constexpr std::array<TextureMetadataKind, 7> textureMetadataKinds{{
     {"_uv_scale",

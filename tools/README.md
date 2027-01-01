@@ -296,23 +296,28 @@ has a bilinear and a nearest filter and no cubic one - and reported as an approx
 **Projection.** `projection` Flat with the vector from `Texture Coordinate.UV` - or from a UV Map node
 that names no layer, or names the active render layer of every mesh that uses the material, which is the
 layer the OBJ carries - is the `uv` projection, the default: no key. Box, Sphere and Tube with the vector
-from `Texture Coordinate.Object` are `box`, `sphere` and `tube`: Aether evaluates them in the object
+from `Texture Coordinate.Object` are `box`, `sphere` and `tube`, **exported exactly**: Aether's
+projections are Blender's, the Cycles kernel of build `c90c5498ec8d` (`svm_node_tex_image_mapping` and
+`svm_node_tex_image_box` in Cycles' kernel svm/image.h, `map_to_sphere` / `map_to_tube` in Cycles'
+util/math_float3.h; EEVEE's `gpu_shader_material_tex_image.bsl.hh` has the same formulas), evaluated by
+the engine in the object
 space of the instance, in its Y-up axes - Blender `(x, y, z)` is Aether `(x, z, -y)`, the conversion the
-mesh export makes too - and the exporter converts nothing, because the engine evaluates in object space.
-These three are **approximations, said so** on the console and in the report: Aether's projections are
-its own definitions (Aether README, [Texture metadata](../README.md#texture-metadata)), not Cycles'.
-Box is one lookup at the three planar coordinates blended with the weights `|n| / (|n.x| + |n.y| + |n.z|)`,
-where Cycles samples the three planes and blends the colors, switching hard between them at the default
-`projection_blend` of 0 and mirroring u on the sides the normal faces away from. Sphere and tube take
-the direction from the object origin and put `u = 0.5` toward +X, where Cycles remaps the vector from
-[0, 1] to [-1, 1] first (its center is the object-space point `(0.5, 0.5, 0.5)`), puts `u = 0.5` toward
-+Y and, for the tube, has `v = 0` at `z = 0`.
+mesh export makes - with the V flip every image lookup goes through (Aether README,
+[Texture metadata](../README.md#texture-metadata)). Box picks one of the three axis planes by the
+object-space normal at the node's default `projection_blend` of 0 and mirrors u on the sides the normal
+faces away from; sphere and tube take the direction from the object-space point `(0.5, 0.5, 0.5)` after
+Blender's `texco_remap_square`. The exporter converts nothing, because the engine evaluates in object
+space. The oracle is a Blender CPU render (Blender 5.4.0 Alpha, Cycles, a unit cube with a 4x4 cell image
+under each projection, 128 probe points); the engine's shader function must land on the texel Blender
+rendered at every probe (Harmonia's texture_coordinates_oracle.py and its GPU test).
 
 **Refused, naming the node, the image and the setting:** a transform that is not a triple about the view
 axis (a Mapping node of another type, one that takes its Location, Rotation or Scale from the graph or
 has nothing at its Vector input, a rotation about X or Y, a non-uniform scale after a rotation); a
 transform together with a box, sphere or tube projection (Blender transforms the vector before it
-projects it, Aether the projected coordinates); a `projection_blend` other than 0; the parts of
+projects it, Aether the projected coordinates); a `projection_blend` other than 0 (0 is Blender's default,
+the hard switch between the planes; a blend mixes the colors of the three planes, which is not a
+texture-coordinate lookup and has no Aether key); the parts of
 `texture_mapping` Aether has no key for - its vector type, projection, axes and clamp; `color_mapping`
 (ramp, brightness/contrast/saturation, blend); an `image_user` that names a `layer_name` or `pass_name`
 of a multilayer image; a vector from any other source - another output of Texture Coordinate (Generated,
@@ -341,7 +346,7 @@ takes its luminance, an Aether map reads the red channel), a channel other than 
 Map strength other than 1 or a Normal Map node in another space, a DirectX normal map Blender's writer
 does not write back exactly (a 16-bit PNG in 5.4.0 Alpha, [DirectX normal maps](#directx-normal-maps)),
 a map of `geometry_thin_walled`. Nothing is approximated silently: what is written although it is not
-exact - a cubic filter as linear, a box, sphere or tube projection - is reported
+exact - a cubic filter as linear - is reported
 ([Image Texture nodes](#image-texture-nodes)). Textures that materials before the refusing one had
 already copied stay in `textures/`.
 
@@ -472,9 +477,12 @@ filter on the Image Texture node, the UV transform through a Mapping node in Ble
 inverse of the export's conversion). Aether numbers the rows of an image from `v = 0` and Blender from
 `v = 1`; the default `flip_v=True` flips V through a Mapping node after the transform, which is right
 for a mesh imported from an Aether OBJ as it is; `flip_v=False` is for a mesh this add-on exported, whose
-OBJ already carries the flipped V. A projection other than `uv` cannot be shown - Aether's box, sphere
-and tube are its own definitions - and two wrap modes cannot either, Blender having one extension for
-both axes; both are refused, naming the key. A tangent map (`map_geometry_tangent`,
+OBJ already carries the flipped V. A `box`, `sphere` or `tube` projection is shown as the node's own
+projection of `Texture Coordinate.Object`, without a transform or the V flip (the projection carries the
+V convention), and reads back; a projection together with a UV transform cannot be shown - Blender
+transforms the vector before it projects it, Aether the projected coordinates - and two wrap modes
+cannot either, Blender having one extension for both axes; both are refused, naming the key. A tangent
+map (`map_geometry_tangent`,
 `map_geometry_coat_tangent`) has no counterpart in the node and is refused.
 #### DirectX normal maps
 
@@ -1483,12 +1491,15 @@ transform lands on the same texel as Blender's lookup for ten transforms on a gr
 Mapping node and the node's own texture mapping equals the two stages; 22 sampling settings of an
 Image Texture node are exported with the keys the format defines (the node's own transform, a Mapping
 node, both foldable, two Mapping nodes, a muted node, reroutes, the four wrap modes, the four filters,
-the three projections), 38 graphs are refused for what they set on a texture, each refusal naming its
+the three projections - exported exactly, no approximation, and shown again by `build_node` as the
+node's own projection of `Texture Coordinate.Object` and read back), 40 graphs are refused for what
+they set on a texture, each refusal naming its
 node and the setting (a rotation before a non-uniform scale, a Mapping node of another type or with a
 linked or missing input, a rotation about X or Y, the parts of a texture mapping the format has no key
-for, a transform together with a projection, a blend, a vector from another coordinate system, a UV
-Map node naming a layer the export does not carry), and 58 graphs in all are refused, each naming its
-node; every one of the 22 exported and the 38 refused settings is then exported through the real
+for, a transform together with a projection, a `projection_blend` other than 0 for each projection, a
+vector from another coordinate system, a UV
+Map node naming a layer the export does not carry), and 60 graphs in all are refused, each naming its
+node; every one of the 22 exported and the 40 refused settings is then exported through the real
 operator, where the library keys, the report's `metadata` and `approximations` per texture and the
 console lines agree and the library is the shared writer's file byte for byte; a node at its defaults
 writes no metadata key; the OBJ carries the active render UV layer and a UV Map node naming it exports;
