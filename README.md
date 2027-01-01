@@ -208,8 +208,8 @@ importer's vertex order. Two `aether-validate` command-line tests
 fixtures `fixtures/lights.scene.toml` and `fixtures/lights_rejected.scene.toml`) are also
 registered without a label, so `-LE analysis` selects **240** tests.
 
-Six tests can carry the label `analysis`: `test_tidy` is registered whenever Python is found;
-`test_arch`, `test_docs_refs`, `test_seams` and `test_check_seams` are always registered, because
+Seven tests can carry the label `analysis`: `test_tidy` is registered whenever Python is found;
+`test_arch`, `test_docs_refs`, `test_seams`, `test_check_seams` and `test_check_dead` are always registered, because
 their engines are vendored in `tools/` and the CI lint job runs the gates; `test_dead` is
 registered where the sibling checkouts exist next to the repository, since its family mode is
 what keeps a header that only another repository includes from being reported. `test_tidy` skips
@@ -222,9 +222,9 @@ repository and no `skip-worktree` entries): full Windows `ctest` **217/217 passe
 0 skipped** (18.91 s; 215 non-`analysis` tests plus `test_tidy` and `test_arch`, 0 warnings build),
 at a time when `test_arch` still depended on a per-user engine. Since the engines are vendored,
 a checkout registers the 240 non-`analysis` tests plus `test_tidy`, `test_arch` and
-`test_docs_refs` (243 entries, 240 on `-LE analysis`), plus `test_mermaid` where Node and the
+`test_docs_refs` (244 entries, 240 on `-LE analysis`), plus `test_mermaid` where Node and the
 Mermaid install exist (`npm ci` in `tools/mermaid`) and `test_dead` where the sibling checkouts
-exist (247 entries with all seven `analysis` tests, as on Windows here; an earlier revision of
+exist (248 entries with all eight `analysis` tests, as on Windows here; an earlier revision of
 this paragraph's 213/215 figure predated tests added since). Windows runs `test_tidy` and Linux skips it by its
 exit-77 contract. Historical note: the earlier
 `v1.2.3-pre-alpha` 227/227 local count included

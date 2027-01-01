@@ -1576,6 +1576,10 @@ trusted. The check is registered as the CTest test `test_docs_refs` and runs in 
 
 ### check_dead.py
 
+Its CPU receipts run as `tools/test_check_dead.py` (`test_check_dead`, label `analysis`,
+always registered): synthetic trees including a case-sensitive filesystem simulation, since a
+scanner that lowercases paths must still open files by their exact on-disk case.
+
 Three checks, each printed as `PASS` or `FAIL` with a count: `orphan-headers` (headers that no
 file includes), `never-compiled` (`.cpp` files that are in no compile database and that no CMake
 file names) and `fetchcontent` (declared but never consumed dependencies). With `--family DIR`, a
